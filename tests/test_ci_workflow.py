@@ -19,7 +19,7 @@ NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 class WorkflowTests(unittest.TestCase):
     def test_workflow_contract(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        self.assertTrue(workflow.startswith('# CI profile: public\nname: CI\n'))
+        self.assertTrue(workflow.startswith('name: CI\n'))
         self.assertEqual({path.name for path in (ROOT / '.github/workflows').glob('*.yml')},
                          {'ci.yml', 'package.yml', 'dependabot-automerge.yml'})
         self.assertIn('  push:\n    branches: [main]', workflow)
