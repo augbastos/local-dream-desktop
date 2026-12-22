@@ -1151,7 +1151,7 @@ class StudioTests(BackendCase):
     def test_fetch_metadata_blocks_all_api_routes_without_origin(self):
         routes = ["/api/status", "/api/models", "/api/gallery", "/api/desktop-link",
                   "/api/memory?phone_id=example&model_id=sd15", "/api/discover",
-                  "/api/generate", "/api/stop", "/api/connect", "/api/pair",
+                  "/api/generate", "/api/cancel", "/api/stop", "/api/connect", "/api/pair",
                   "/api/tokenize", "/api/host_mode", "/api/delete", "/api/phones/add_lan",
                   "/api/phones/transport", "/api/phones/remove"]
         with patch.object(sdgen, "discover") as discover, patch.object(sdgen, "memory_status") as memory, \
@@ -1769,6 +1769,55 @@ class StudioTests(BackendCase):
         self.assertEqual((studio.st["error"], studio.st["diagnosis"]), (None, None))   # the page would show it as this action's
         self.assertEqual(studio.st["phones"]["phones"], [])   # not "Ready" until the next check
         self.assertEqual(sdgen.phones(), [])
+
+    def test_cancel_stops_a_generation_and_frees_the_app(self):
+        fake = self.fake()
+        self.record()
+        for mode in ("block", "silent"):
+            with self.subTest(mode=mode):
+                fake.requests.clear()
+                fake.release.clear()
+                fake.mode = mode
+                self.assertEqual(self.request("POST", "/api/generate", {"prompt": "garden", "phone_id": "example"})[0], 202)
+                end = time.monotonic() + 30
+                while not fake.posts("/generate") and time.monotonic() < end:
+                    time.sleep(0.01)
+                job = self.request("GET", "/api/status")[1]["job"]
+                # A late click must not stop the next picture.
+                self.assertEqual(self.request("POST", "/api/cancel", {"id": job["id"] - 1}), (200, {"cancelled": False}))
+                self.assertEqual(studio.st["busy"], "generating")
+                started = time.monotonic()
+                self.assertEqual(self.request("POST", "/api/cancel", {"id": job["id"]}), (200, {"cancelled": True}))
+                self.wait_idle()
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertEqual(studio.st["error"]["code"], "cancelled")
+                self.assertIsNone(studio.st["diagnosis"])
+                self.assertEqual(list(self.out.glob("*/*.png")), [])
+                fake.release.set()
+        fake.mode = "complete"
+        self.assertEqual(self.request("POST", "/api/cancel", {"id": 1}), (200, {"cancelled": False}))
+        self.assertEqual(self.request("POST", "/api/generate", {"prompt": "garden", "phone_id": "example"})[0], 202)
+        self.wait_idle()
+        self.assertIsNone(studio.st["error"])
+        self.assertEqual(len(list(self.out.glob("*/*.png"))), 1)
+
+    def test_cancel_works_after_choosing_to_quit_after_the_image(self):
+        fake = self.fake()
+        self.record()
+        fake.mode = "silent"
+        _, started = self.request("POST", "/api/generate", {"prompt": "garden", "phone_id": "example"})
+        self.assertEqual(self.request("POST", "/api/quit", {"after_job": True})[0], 202)
+        self.assertEqual(self.request("POST", "/api/cancel", {"id": started["job_id"]}), (200, {"cancelled": True}))
+        self.thread.join(10)
+        self.assertFalse(self.thread.is_alive())             # the server stops as soon as the job ends
+        fake.release.set()
+
+    def test_cancelled_job_does_not_connect_again(self):
+        # A phone that left the network would hold every new connection until it times out.
+        cancel = studio.Cancel()
+        cancel.request()
+        with patch.object(socket, "create_connection", side_effect=AssertionError("connected after Cancel")):
+            self.code("cancelled", sdgen.Api("http://192.0.2.1:1", "http://192.0.2.1:2", trusted=False, watch=cancel.watch).info)
 
     def test_find_it_restores_removed_usb_but_watcher_does_not(self):
         self.record(transport="usb", serialno="example-hardware")

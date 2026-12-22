@@ -33,6 +33,8 @@ Version 0.1.0 is the first public release candidate (see the [changelog](CHANGEL
 
 - Opens a local web page that drives Local Dream's host mode on your phone, over Wi-Fi or USB.
 - Text-to-image, image-to-image, an inpainting mask brush and reference editing for compatible models.
+- The page shrinks large photos before sending them and has a **Cancel** button for a
+  running image.
 - Saves each image as a PNG with a JSON file of its settings.
 - Has a console CLI with `--json` output, and an optional assistant skill.
 

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Cancel** stops the image being made and frees the page, even when the phone no
+  longer answers.
+
+- Reloading or reopening the page keeps the prompt, the negative prompt and the
+  settings.
+
+- The page accepts large photos: it makes one above 6 MiB or 16 megapixels smaller
+  before it is sent.
+
 - Minimum Python is now 3.11 and Pillow 13 is required. Pillow 13 carries the
   fixes for the open Pillow security advisories and needs Python 3.11 or newer.
 

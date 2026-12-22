@@ -9,6 +9,7 @@ import http.client
 import re
 import socket
 import statistics
+import sys
 import threading
 import time
 import urllib.parse
@@ -31,7 +32,7 @@ CATALOG_REFRESH_INTERVAL = 60
 HTML = resource_dir() / "studio.html"
 lock, state_lock = threading.Lock(), threading.RLock()
 st = {"busy": None, "error": None, "diagnosis": None, "last": None, "last_poll": 0.0, "job": None,
-      "phones": {"phones": [], "usb_waiting": False, "usb_new": False}}
+      "cancel": None, "phones": {"phones": [], "usb_waiting": False, "usb_new": False}}
 _job_id = 0
 _catalog_refresh_after: dict[str, float] = {}
 _active_server = None
@@ -68,7 +69,27 @@ def stage(name: str) -> None:
         job["stages"].append([name, now, None])
 
 
-def run(label: str, fn, estimate: float | None = None, phone_id=None, request=None, server=None) -> int | None:
+class Cancel:
+    """Stop a generation from another thread: the app aborts when this side hangs up."""
+    def __init__(self):
+        self.requested, self.sock = False, None
+
+    def watch(self, sock) -> None:
+        self.sock = sock
+        if self.requested:
+            raise sdgen.PhoneError("cancelled")
+
+    def request(self) -> None:
+        self.requested = True
+        sock = self.sock                         # the job thread may replace it meanwhile
+        if sock is not None:
+            with suppress(OSError):              # already closed: watch() stops the next request
+                sock.shutdown(socket.SHUT_RDWR)
+                if sys.platform == "win32":      # only closing the handle wakes a blocked read here
+                    socket.close(sock.detach())
+
+
+def run(label: str, fn, estimate: float | None = None, phone_id=None, request=None, server=None, cancel=None) -> int | None:
     """Reserve busy/job synchronously, before the caller can return 202."""
     global _job_id
     with state_lock:
@@ -79,7 +100,7 @@ def run(label: str, fn, estimate: float | None = None, phone_id=None, request=No
         job_id = _job_id
         started = time.time()
         started_monotonic = time.monotonic()
-        st.update(busy=label, error=None, diagnosis=None, job={"id": job_id, "started": started, "stages": [],
+        st.update(busy=label, error=None, diagnosis=None, cancel=cancel, job={"id": job_id, "started": started, "stages": [],
                    "progress": None, "step_times": [], "estimate_s": estimate, "phone_id": phone_id,
                    "model_id": request.get("model_id") if request is not None else None,
                    "app_state": request.setdefault("app_state", {}) if request is not None else None})
@@ -93,7 +114,9 @@ def run(label: str, fn, estimate: float | None = None, phone_id=None, request=No
         except Exception as e:                                # the browser must hear about failures
             error = e if isinstance(e, sdgen.PhoneError) else sdgen.PhoneError("stream_broken", "operation failed")
             diagnosis = None
-            if request is not None:
+            if cancel is not None and cancel.requested:
+                error = sdgen.PhoneError("cancelled")
+            elif request is not None:
                 try:
                     diagnosis = sdgen.diagnose_failure(sdgen.get_phone(phone_id), {**request, "started": started}, error)
                 except Exception:
@@ -376,6 +399,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.json({"quitting": True, "after_job": busy}, 202)
                     self.server.shutdown_when_idle()
                 return
+            if self.path == "/api/cancel":
+                with state_lock:
+                    cancel = st["cancel"] if st["job"] and st["job"]["id"] == body.get("id") else None
+                if cancel is not None:
+                    cancel.request()
+                return self.json({"cancelled": cancel is not None})
             if self.server.quitting:
                 return self.error(sdgen.PhoneError("shutting_down", "Local Dream Desktop is shutting down."), 409)
             if self.path == "/api/discover":
@@ -398,7 +427,7 @@ class Handler(BaseHTTPRequestHandler):
             phone_id = body.get("phone_id")
             if phone_id is not None and not isinstance(phone_id, str):
                 raise sdgen.PhoneError("bad_param", "phone_id must be a string")
-            label, est, diagnosis_request = "connecting", None, None
+            label, est, diagnosis_request, cancel = "connecting", None, None, None
             if self.path == "/api/generate":
                 p = sdgen.get_phone(phone_id)
                 args = {k: body.get(k) for k in ("model_id", "width", "height", "aspect_ratio", "neg", "steps", "cfg", "scheduler", "seed", "strength")}
@@ -415,10 +444,11 @@ class Handler(BaseHTTPRequestHandler):
                 with sdgen.phone_lock(p):                    # reject a CLI already using this phone
                     pass
                 phone_id, label = p["id"], "generating"
-                est = estimate(model["name"], sent["width"], sent["height"], sent["steps"])
+                est, cancel = estimate(model["name"], sent["width"], sent["height"], sent["steps"]), Cancel()
 
                 def fn():
-                    path, meta = sdgen.generate(prompt, phone_id=phone_id, **args, progress=progress, stage=stage, context=diagnosis_request)
+                    path, meta = sdgen.generate(prompt, phone_id=phone_id, **args, progress=progress, stage=stage, context=diagnosis_request,
+                                                watch=cancel.watch)
                     with state_lock:
                         st["last"] = {"url": f"/out/{path.parent.name}/{path.name}", "meta": meta}
                     with suppress(OSError):              # the picture is saved: a full disk must not report a failure
@@ -487,7 +517,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self.error(sdgen.PhoneError("bad_param", "not found"), 404)
             with state_lock:
-                job_id = run(label, fn, est, phone_id, diagnosis_request, server=self.server)
+                job_id = run(label, fn, est, phone_id, diagnosis_request, server=self.server, cancel=cancel)
             if job_id is None:
                 raise sdgen.PhoneError("busy")
             self.json({"started": True, "job_id": job_id}, 202)

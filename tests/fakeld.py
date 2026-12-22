@@ -179,6 +179,9 @@ class FakeLD:
                 owner.started.set()
                 if owner.http_error:
                     return self.json({"error": {"message": "example failure", "type": "test"}}, owner.http_error)
+                if owner.mode == "silent":          # a hung phone: accepts the request and never answers
+                    owner.release.wait()
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
