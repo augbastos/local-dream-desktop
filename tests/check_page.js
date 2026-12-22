@@ -10,7 +10,8 @@ const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[
 const elements = new Map(), timers = new Map(), intervals = new Map(), requests = [];
 let timerID = 0, paired = false, official = false, statusJob = null, focusedElement = null;
 let statusOffline = false, customStatus = null, quitBusy = false, memoryGate = null, fileReads = 0;
-let galleryItems = [], modelsFixture = [];
+let galleryItems = [], modelsFixture = [], jpegBytes = 1;
+const stored = new Map();
 const statusContract = process.argv.includes("--status-contract");
 if (statusContract) customStatus = JSON.parse(fs.readFileSync(0, "utf8"));
 let lanFailure = false;
@@ -84,7 +85,17 @@ function canvasElement() {
   return canvas;
 }
 const context = vm.createContext({ console, URLSearchParams, navigator: { language: "en" },
-  localStorage: { getItem() { return null; }, setItem() {} },
+  localStorage: { getItem(key) { return stored.get(key) ?? null; }, setItem(key, value) { stored.set(key, value); } },
+  // A picture is { type, size, data } plus the pixels the browser would decode; a smaller copy takes 1 byte a pixel.
+  async createImageBitmap(file) { if (file.fail || file.cut) throw new Error(); return { width: file.width || 512, height: file.height || 512 }; },
+  OffscreenCanvas: class {
+    constructor(width, height) { Object.assign(this, { width, height }); }
+    getContext() { return { drawImage() {} }; }
+    async convertToBlob({ type, quality }) {
+      const size = Math.round(this.width * this.height * (quality > .9 ? jpegBytes : 1));
+      return { type, size, width: this.width, height: this.height, data: `data:${type};base64,${this.width}x${this.height}` };
+    }
+  },
   document: { hidden: false, documentElement: {},
     getElementById(id) {
       if (["desktoppair", "pairqr", "pairnote"].includes(id) && !elements.get("stage")?.innerHTML.includes(`id="${id}"`)) return null;
@@ -197,6 +208,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
     assert.equal(elements.get("memory").textContent.includes(copy.en.mem_reference), family !== "sd15");
   }
   // Phone state warnings appear below Generate and never disable it.
+  elements.get("go").disabled = false;
   for (const language of ["en", "pt", "es", "zh", "ja"]) {
     context.testLanguage = language;
     vm.runInContext('lang = testLanguage; sel.model.family = "dit"; memoryData.app_state = { foreground: false, locked: true }; renderMemory();', context);
@@ -403,7 +415,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.ok(!elements.get("referencelist").innerHTML.includes('image 3'));
   assert.ok(elements.get("memory").textContent.includes("7.2 GB"));
   assert.equal(elements.get("addreferences").disabled, false);
-  for (const invalid of [{ type: "image/gif", size: 1 }, { type: "image/png", size: 6 * 1024 * 1024 + 1 }]) {
+  for (const invalid of [{ type: "image/gif", size: 1 }, { type: "image/svg+xml", size: 1 }]) {
     context.invalidReference = invalid;
     await vm.runInContext("addReferences([invalidReference])", context);
     assert.equal(vm.runInContext("references.length", context), 2);
@@ -412,6 +424,11 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   context.brokenReference = { ...referenceFiles[0], fail: true };
   await vm.runInContext("addReferences([brokenReference])", context);
   assert.equal(vm.runInContext("referenceLoading", context), false);
+  // Generate waits for a photo that is still being prepared, instead of asking for one.
+  const adding = vm.runInContext("phones = { phones: [{ ...sel.phone, state: 'ready' }] }; addReferences([brokenReference])", context);
+  assert.equal(elements.get("go").disabled, true);
+  await adding;
+  assert.equal(elements.get("go").disabled, false);
   assert.equal(elements.get("referenceerror").textContent, copy.en.bad_image);
   await elements.get("f").onsubmit({ preventDefault() {} });
   const afterRemoval = requests.filter((r) => r.url === "/api/generate").at(-1).body;
@@ -627,17 +644,41 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.notEqual(copy.en.worker_stopped, copy.en.app_closed);
   assert.ok(copy.en.app_closed.includes("possible"));
   assert.ok(copy.en.d_host_mode_off.includes("may"));
-  // Invalid type/oversize files are rejected before FileReader; decoded pixels are capped too.
+  // An unsupported type is rejected before FileReader; a picture above the limits is made smaller.
+  vm.runInContext('editMode = "image";', context);
   const beforeReads = fileReads;
-  context.badFiles = [{ type: "image/svg+xml", size: 10 }, { type: "image/png", size: 6 * 1024 * 1024 + 1 }];
-  vm.runInContext('for (const file of badFiles) setRef(file, "example");', context);
+  const choose = async (file) => { context.chosenFile = file; await vm.runInContext('setRef(chosenFile, "example.png")', context); return vm.runInContext("refData", context); };
+  assert.equal(await choose({ type: "image/svg+xml", size: 10 }), null);
   assert.equal(fileReads, beforeReads);
   assert.equal(elements.get("referenceerror").textContent, copy.en.image_limit);
-  vm.runInContext('setRef({ type: "image/png", size: 100, data: "data:image/png;base64,fixture" }, "example.png");', context);
-  await tick();
-  vm.runInContext('$("refimg").naturalWidth = 4001; $("refimg").naturalHeight = 4000; $("refimg").onload();', context);
+  assert.equal(await choose({ type: "image/png", size: 100, data: "small", width: 4000, height: 4000 }), "small"); // sent as it is
+  assert.equal(elements.get("referenceerror").textContent, "");
+  assert.equal(await choose({ type: "image/jpeg", size: 100, data: "big", width: 8000, height: 6000 }), "data:image/jpeg;base64,2730x2048");
+  assert.equal(await choose({ type: "image/jpeg", size: 6 * 1024 * 1024 + 1, data: "big", width: 1000, height: 1000 }), "data:image/jpeg;base64,1000x1000");
+  jpegBytes = 0.3;
+  const panorama = (await choose({ type: "image/jpeg", size: 100, data: "big", width: 40000, height: 4000 })).split(",")[1].split("x").map(Number);
+  assert.ok(panorama[0] * panorama[1] <= 16000000 && Math.abs(panorama[0] / panorama[1] - 10) < .01);
+  jpegBytes = 2; // still above 6 MiB at the first quality
+  assert.equal(await choose({ type: "image/jpeg", size: 100, data: "big", width: 8000, height: 6000 }), "data:image/jpeg;base64,2730x2048");
+  jpegBytes = 1;
+  assert.equal(await choose({ type: "image/png", size: 7e6, fail: true }), "data:image/jpeg;base64,2730x2048"); // the previous picture stays
+  assert.equal(elements.get("referenceerror").textContent, copy.en.bad_image);
+  // A small file this decoder refuses may be a JPEG without its last bytes: <img> and the backend decide.
+  assert.equal(await choose({ type: "image/jpeg", size: 100, data: "cut", cut: true }), "cut");
+  // The latest choice wins, and Generate waits for it.
+  vm.runInContext('sel = { phone: { id: "example", state: "ready" }, model: { id: "sd15" } }; phones.phones = [sel.phone]; catalog = [sel.phone];', context);
+  context.slow = { type: "image/jpeg", size: 100, data: "slow", width: 8000, height: 6000 }; context.quick = { type: "image/png", size: 100, data: "quick" };
+  const choosing = vm.runInContext('Promise.all([setRef(slow, "slow"), setRef(quick, "quick")])', context);
+  assert.equal(elements.get("go").disabled, true);
+  await choosing;
+  assert.equal(vm.runInContext("refData", context), "quick");
+  assert.equal(elements.get("go").disabled, false);
+  const removed = vm.runInContext('setRef(slow, "slow")', context);
+  assert.equal(elements.get("go").disabled, true);
+  vm.runInContext('$("clearref").onclick();', context);
+  assert.equal(elements.get("go").disabled, false); // at once, not at the next poll
+  await removed;
   assert.equal(vm.runInContext("refData", context), null);
-  assert.equal(elements.get("referenceerror").textContent, copy.en.image_limit);
   // Only one 15-second memory timer; polls/model-list refreshes do not trigger it.
   assert.equal([...intervals.values()].filter((timer) => timer.delay === 15000).length, 1);
   vm.runInContext('waiting = requestPending = false; sel = { phone: { id: "example" }, model: { id: "sd15" } };', context);
@@ -783,7 +824,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(vm.runInContext("view.kind", context), "connect");
   vm.runInContext('references = []; view = { kind: "empty" };', context);
   // A picture opened from the history during a generation stays open, with a way back to the progress.
-  const running = { busy: "generating", job: { phone_id: "example", model_id: "drop", started: Date.now() / 1000, stages: [["generate", Date.now() / 1000]], progress: [1, 4] } };
+  const running = { busy: "generating", job: { id: 5, phone_id: "example", model_id: "drop", started: Date.now() / 1000, stages: [["generate", Date.now() / 1000]], progress: [1, 4] } };
   vm.runInContext('waiting = true; waitingFor = "generating"; view = { kind: "progress" };', context);
   await reportPhone("ready", running);
   vm.runInContext('view = { kind: "image", item: { url: "/old.png", meta: {} } }; renderStage();', context);
@@ -797,6 +838,16 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   elements.get("showprogress").onclick();
   assert.equal(vm.runInContext("view.kind", context), "progress");
   assert.ok(!elements.get("status").innerHTML.includes(copy.en.prog_title));
+  // Cancel names the running job; the page then goes back to empty, not to the previous picture.
+  assert.ok(elements.get("stage").innerHTML.includes('data-i="quit_cancel"')); // changes language with the page
+  elements.get("cancelgen").onclick(); await tick();
+  assert.deepEqual(requests.filter((r) => r.url === "/api/cancel").at(-1).body, { id: 5 });
+  await reportPhone("ready", { error: { code: "cancelled" }, last: { url: "/old.png", meta: {} } });
+  assert.equal(vm.runInContext("view.kind", context), "empty");
+  vm.runInContext('waiting = true; waitingFor = "generating"; view = { kind: "image", item: { url: "/old.png", meta: {} } };', context);
+  await reportPhone("ready", { error: { code: "cancelled" } });
+  assert.equal(vm.runInContext("view.item?.url", context), "/old.png"); // a picture opened meanwhile stays
+  vm.runInContext('waiting = true; waitingFor = "generating"; view = { kind: "progress" };', context);
   const memoryBeforeEnd = requests.filter((r) => r.url.startsWith("/api/memory")).length;
   vm.runInContext('view = { kind: "image", item: { url: "/old.png", meta: {} } }; renderStatus();', context);
   await reportPhone("ready", { last: { url: "/new.png", meta: {} } });
@@ -808,6 +859,22 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(vm.runInContext("waiting", context), true);
   await reportPhone("ready");
   assert.equal(vm.runInContext("[waiting, view.item?.url].join()", context), "false,/new.png");
+  // A reload brings back the settings, the prompt and the negative prompt, and the phone does not reset them.
+  elements.get("steps").value = "21"; elements.get("steps").oninput();
+  elements.get("prompt").value = "a castle"; elements.get("prompt").oninput();
+  assert.equal(JSON.parse(stored.get("ld-opts")).prompt, "a castle");
+  elements.get("neg").value = "blurry"; elements.get("neg").oninput();
+  assert.equal(JSON.parse(stored.get("ld-opts")).neg, "blurry");
+  const reload = () => { for (const id of ["prompt", "neg"]) elements.get(id).value = "page default";
+    vm.runInContext('opts = { ...FALLBACK, key: "" }; sel = null; samplePrompt = null; restoreSettings(); sync();', context); };
+  reload();
+  await reportPhone("unreachable"); await reportPhone("ready");
+  assert.deepEqual(["prompt", "neg", "steps"].map((id) => String(elements.get(id).value)), ["a castle", "blurry", "21"]);
+  assert.equal(vm.runInContext("opts.size", context), "512x768");
+  assert.ok(!vm.runInContext('$("adv").open', context));
+  elements.get("seed").value = "77"; elements.get("seed").oninput(); reload();
+  assert.equal(elements.get("adv").open, true); // a remembered seed repeats the same picture: show it
+  for (const broken of ["{", "null", '{"size":"64x64"}']) { stored.set("ld-opts", broken); reload(); assert.equal(elements.get("prompt").value, "page default"); }
   // Idle quit also terminates polling immediately after an acknowledged response.
   statusOffline = false; quitBusy = false;
   vm.runInContext('stopped = quitting = waiting = false;', context);

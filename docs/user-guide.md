@@ -73,6 +73,16 @@ Pick a model, write a prompt and select **Generate**.
 - **Reference editing:** supply one to three pictures with FLUX.2 Klein or Qwen Image 2.1;
   see [compatibility](#compatibility) below.
 
+Large photos are fine: the page makes them smaller before sending them.
+
+**Cancel** stops the image being made. The phone is expected to stop at the end of the
+step it is on (not yet tried on a real phone). Nothing is saved, unless the finished
+image had already arrived.
+
+The prompt, the negative prompt and the settings are still there after you reload or
+reopen the page. They stay in this browser. Pictures you added and painted masks are not
+restored.
+
 ## Quit
 
 Select **Quit Local Dream Desktop** in the page. If an image is running, choose

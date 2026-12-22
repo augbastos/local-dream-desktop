@@ -119,7 +119,8 @@
   .err { margin-top: 14px; background: var(--err-bg); color: var(--err-on); border-radius: 16px; padding: 12px 16px; font-size: 14px; }
 
   /* progress screen */
-  .prog { width: 100%; max-width: 560px; text-align: left; }
+  .progbox { width: 100%; max-width: 560px; }
+  .prog { text-align: left; }
   .prog h3 { font-size: 22px; font-weight: 500; margin: 0 0 4px; }
   .prog .facts { color: var(--on-soft); font-size: 13.5px; margin: 0 0 18px; }
   .bar { height: 10px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
@@ -653,23 +654,23 @@ const DIAG_COPY = {
 const EDIT_COPY = {
   en: { edit_mode: "Image mode", edit_img2img: "Single image / mask (img2img)", edit_references: "Edit with references",
     edit_hint: "Describe the change; refer to image 1 / image 2 in your prompt. These images guide the edit without a strength setting.",
-    edit_add: "Add reference images", edit_image: (n) => `image ${n}`, edit_limit: (n) => `Choose 1–${n} images in order (PNG, JPEG or WebP, up to 6 MiB and 16 megapixels each). More images need more phone RAM.`,
+    edit_add: "Add reference images", edit_image: (n) => `image ${n}`, edit_limit: (n) => `Choose 1–${n} images in order (PNG, JPEG or WebP). More images need more phone RAM.`,
     edit_count: (n) => `Choose 1–${n} reference images before generating.`, mask_empty: "No area painted: generating without a mask." },
   pt: { edit_mode: "Modo de imagem", edit_img2img: "Uma imagem / máscara (img2img)", edit_references: "Editar com referências",
     edit_hint: "Descreva a mudança; mencione imagem 1 / imagem 2 no prompt. As imagens orientam a edição sem ajuste de intensidade.",
-    edit_add: "Adicionar imagens de referência", edit_image: (n) => `imagem ${n}`, edit_limit: (n) => `Escolha de 1 a ${n} imagens na ordem desejada (PNG, JPEG ou WebP, até 6 MiB e 16 megapixels cada). Mais imagens exigem mais RAM do celular.`,
+    edit_add: "Adicionar imagens de referência", edit_image: (n) => `imagem ${n}`, edit_limit: (n) => `Escolha de 1 a ${n} imagens na ordem desejada (PNG, JPEG ou WebP). Mais imagens exigem mais RAM do celular.`,
     edit_count: (n) => `Escolha de 1 a ${n} imagens de referência antes de gerar.`, mask_empty: "Nenhuma área pintada: gerando sem máscara." },
   es: { edit_mode: "Modo de imagen", edit_img2img: "Una imagen / máscara (img2img)", edit_references: "Editar con referencias",
     edit_hint: "Describe el cambio; menciona imagen 1 / imagen 2 en el prompt. Las imágenes guían la edición sin ajuste de intensidad.",
-    edit_add: "Añadir imágenes de referencia", edit_image: (n) => `imagen ${n}`, edit_limit: (n) => `Elige de 1 a ${n} imágenes en orden (PNG, JPEG o WebP, hasta 6 MiB y 16 megapíxeles cada una). Más imágenes requieren más RAM del móvil.`,
+    edit_add: "Añadir imágenes de referencia", edit_image: (n) => `imagen ${n}`, edit_limit: (n) => `Elige de 1 a ${n} imágenes en orden (PNG, JPEG o WebP). Más imágenes requieren más RAM del móvil.`,
     edit_count: (n) => `Elige de 1 a ${n} imágenes de referencia antes de generar.`, mask_empty: "Ninguna zona pintada: se generará sin máscara." },
   zh: { edit_mode: "图像模式", edit_img2img: "单张图像 / 蒙版（图生图）", edit_references: "使用参考图像编辑",
     edit_hint: "描述要做的修改，并在提示词中指明图像 1 / 图像 2。参考图像用于引导编辑，无需设置变化强度。",
-    edit_add: "添加参考图像", edit_image: (n) => `图像 ${n}`, edit_limit: (n) => `按顺序选择 1–${n} 张图像（PNG、JPEG 或 WebP，每张不超过 6 MiB 和 1600 万像素）。图像越多，手机所需内存越多。`,
+    edit_add: "添加参考图像", edit_image: (n) => `图像 ${n}`, edit_limit: (n) => `按顺序选择 1–${n} 张图像（PNG、JPEG 或 WebP）。图像越多，手机所需内存越多。`,
     edit_count: (n) => `生成前请选择 1–${n} 张参考图像。`, mask_empty: "未涂绘任何区域：将不使用蒙版生成。" },
   ja: { edit_mode: "画像モード", edit_img2img: "画像 1 枚 / マスク（img2img）", edit_references: "参考画像を使って編集",
     edit_hint: "変更内容を説明し、プロンプト内で画像 1 / 画像 2 を指定してください。参考画像で編集を導くため、変更の強さの設定は使いません。",
-    edit_add: "参考画像を追加", edit_image: (n) => `画像 ${n}`, edit_limit: (n) => `順番に 1〜${n} 枚を選択してください（PNG・JPEG・WebP、各 6 MiB・1600 万画素まで）。画像が多いほどスマホのメモリが必要です。`,
+    edit_add: "参考画像を追加", edit_image: (n) => `画像 ${n}`, edit_limit: (n) => `順番に 1〜${n} 枚を選択してください（PNG・JPEG・WebP）。画像が多いほどスマホのメモリが必要です。`,
     edit_count: (n) => `生成前に参考画像を 1〜${n} 枚選択してください。`, mask_empty: "塗った範囲がないため、マスクなしで生成します。" },
 };
 for (const language of Object.keys(DIAG_COPY)) Object.assign(I18N[language], DIAG_COPY[language], EDIT_COPY[language]);
@@ -682,7 +683,7 @@ const CONNECTION_COPY = {
     no_host_mode: "That address did not reply as a Local Dream host. Check the IP and open host mode on the phone.", d_host_mode_off: "Host mode may have stopped, or this may be the wrong address.", d_out_of_memory: "Local Dream may have run out of memory. Check the evidence below.",
     app_closed: "Local Dream closed on the phone. Memory pressure is one possible cause. Open the app and host mode again.", worker_stopped: "The image worker stopped while Local Dream's host mode was still responding. Reload the model and retry.",
     backend_lost: "Connection to Local Dream Desktop lost", backend_wait: "Check that Local Dream Desktop is still running on this PC. This page will reconnect; it will not resend your image request.",
-    image_limit: "Choose a PNG, JPEG or WebP image up to 6 MiB and 16 megapixels.", open_image: "Open image",
+    image_limit: "Choose a PNG, JPEG or WebP image.", open_image: "Open image",
     quit: "Quit Local Dream Desktop", quit_busy: "An image is still running.", quit_after: "Quit after this image", quit_cancel: "Cancel", quit_wait: "Local Dream Desktop will quit after this image.", stopped: "Local Dream Desktop has stopped. You can close this tab." },
   pt: { stop_model: "Descarregar modelo", unload_hint: "Libera a memória do celular entre imagens.", remove_confirm: "Remover este celular deste PC? Suas imagens e seu histórico serão mantidos.",
     c_required: "Primeiro, instale o Local Dream no celular e baixe um modelo no aplicativo.", c_choose_usb: "Conectar com cabo USB", c_choose_wifi: "Conectar por Wi-Fi", c_advanced: "Avançado",
@@ -692,7 +693,7 @@ const CONNECTION_COPY = {
     no_host_mode: "Esse endereço não respondeu como um host Local Dream. Confira o IP e abra o modo host no celular.", d_host_mode_off: "O modo host pode ter parado, ou o endereço pode estar incorreto.", d_out_of_memory: "O Local Dream pode ter ficado sem memória. Confira as evidências abaixo.",
     app_closed: "O Local Dream fechou no celular. Falta de memória é uma das causas possíveis. Abra o aplicativo e o modo host novamente.", worker_stopped: "O processo de geração parou enquanto o modo host ainda respondia. Recarregue o modelo e tente novamente.",
     backend_lost: "Conexão com o Local Dream Desktop perdida", backend_wait: "Confira se o Local Dream Desktop continua aberto neste PC. A página reconectará sem reenviar o pedido de imagem.",
-    image_limit: "Escolha uma imagem PNG, JPEG ou WebP de até 6 MiB e 16 megapixels.", open_image: "Abrir imagem",
+    image_limit: "Escolha uma imagem PNG, JPEG ou WebP.", open_image: "Abrir imagem",
     quit: "Sair do Local Dream Desktop", quit_busy: "Uma imagem ainda está sendo gerada.", quit_after: "Sair após esta imagem", quit_cancel: "Cancelar", quit_wait: "O Local Dream Desktop encerrará após esta imagem.", stopped: "O Local Dream Desktop foi encerrado. Você pode fechar esta aba." },
   es: { stop_model: "Descargar modelo de la memoria", unload_hint: "Libera la memoria del móvil entre imágenes.", remove_confirm: "¿Quitar este móvil de este PC? Se conservarán tus imágenes y tu historial.",
     c_required: "Primero instala Local Dream en el móvil y descarga un modelo en la aplicación.", c_choose_usb: "Conectar con un cable USB", c_choose_wifi: "Conectar por Wi-Fi", c_advanced: "Avanzado",
@@ -702,7 +703,7 @@ const CONNECTION_COPY = {
     no_host_mode: "Esa dirección no respondió como un host Local Dream. Comprueba el IP y abre el modo host en el móvil.", d_host_mode_off: "El modo host puede haberse detenido, o la dirección puede ser incorrecta.", d_out_of_memory: "Local Dream puede haberse quedado sin memoria. Consulta las pruebas de abajo.",
     app_closed: "Local Dream se cerró en el móvil. La falta de memoria es una posible causa. Abre la aplicación y el modo host de nuevo.", worker_stopped: "El proceso de generación se detuvo mientras el modo host seguía respondiendo. Recarga el modelo y reinténtalo.",
     backend_lost: "Se perdió la conexión con Local Dream Desktop", backend_wait: "Comprueba que Local Dream Desktop siga abierto en este PC. La página se reconectará sin reenviar la solicitud de imagen.",
-    image_limit: "Elige una imagen PNG, JPEG o WebP de hasta 6 MiB y 16 megapíxeles.", open_image: "Abrir imagen",
+    image_limit: "Elige una imagen PNG, JPEG o WebP.", open_image: "Abrir imagen",
     quit: "Salir de Local Dream Desktop", quit_busy: "Todavía se está generando una imagen.", quit_after: "Salir después de esta imagen", quit_cancel: "Cancelar", quit_wait: "Local Dream Desktop se cerrará después de esta imagen.", stopped: "Local Dream Desktop se ha cerrado. Puedes cerrar esta pestaña." },
   zh: { stop_model: "卸载模型", unload_hint: "在生成图像之间释放手机内存。", remove_confirm: "从此电脑移除此手机？图像和历史记录将保留。",
     c_required: "首先在手机上安装 Local Dream，并在应用中下载一个模型。", c_choose_usb: "使用 USB 数据线连接", c_choose_wifi: "通过 Wi-Fi 连接", c_advanced: "高级",
@@ -712,7 +713,7 @@ const CONNECTION_COPY = {
     no_host_mode: "该地址未以 Local Dream 主机身份响应。请检查 IP，并在手机上开启受控模式。", d_host_mode_off: "受控模式可能已停止，或地址可能不正确。", d_out_of_memory: "Local Dream 可能内存不足。请查看下方证据。",
     app_closed: "手机上的 Local Dream 已关闭。内存不足是可能原因之一。请重新打开应用并进入受控模式。", worker_stopped: "受控模式仍在响应，但图像生成进程已停止。请重新加载模型后重试。",
     backend_lost: "与 Local Dream Desktop 的连接已断开", backend_wait: "请确认此电脑上的 Local Dream Desktop 仍在运行。页面会重新连接，不会重新发送图像请求。",
-    image_limit: "请选择不超过 6 MiB、1600 万像素的 PNG、JPEG 或 WebP 图像。", open_image: "打开图像",
+    image_limit: "请选择 PNG、JPEG 或 WebP 图像。", open_image: "打开图像",
     quit: "退出 Local Dream Desktop", quit_busy: "仍在生成图像。", quit_after: "生成此图后退出", quit_cancel: "取消", quit_wait: "Local Dream Desktop 将在此图生成后退出。", stopped: "Local Dream Desktop 已停止。可以关闭此标签页。" },
   ja: { stop_model: "モデルをメモリから解放", unload_hint: "画像生成の合間にスマホのメモリを解放します。", remove_confirm: "この PC からスマホを削除しますか？画像と履歴は保持されます。",
     c_required: "まずスマホに Local Dream をインストールし、アプリでモデルをダウンロードしてください。", c_choose_usb: "USB ケーブルで接続", c_choose_wifi: "Wi-Fi で接続", c_advanced: "詳細設定",
@@ -722,7 +723,7 @@ const CONNECTION_COPY = {
     no_host_mode: "そのアドレスは Local Dream ホストとして応答しませんでした。IP を確認し、スマホでホストモードを開いてください。", d_host_mode_off: "ホストモードが停止したか、アドレスが間違っている可能性があります。", d_out_of_memory: "Local Dream のメモリが不足した可能性があります。下の情報を確認してください。",
     app_closed: "スマホの Local Dream が終了しました。メモリ不足も原因の一つです。アプリとホストモードを再度開いてください。", worker_stopped: "ホストモードは応答していますが、画像生成プロセスが停止しました。モデルを再読み込みして再試行してください。",
     backend_lost: "Local Dream Desktop との接続が切れました", backend_wait: "この PC で Local Dream Desktop が起動しているか確認してください。ページは再接続しますが、画像リクエストを再送信しません。",
-    image_limit: "6 MiB・1600 万画素以下の PNG・JPEG・WebP 画像を選んでください。", open_image: "画像を開く",
+    image_limit: "PNG・JPEG・WebP 画像を選んでください。", open_image: "画像を開く",
     quit: "Local Dream Desktop を終了", quit_busy: "画像を生成中です。", quit_after: "この画像の後に終了", quit_cancel: "キャンセル", quit_wait: "この画像の生成後に Local Dream Desktop を終了します。", stopped: "Local Dream Desktop は停止しました。このタブを閉じられます。" },
 };
 for (const language of Object.keys(CONNECTION_COPY)) Object.assign(I18N[language], CONNECTION_COPY[language], {
@@ -769,7 +770,15 @@ document.addEventListener("click", (e) => {
 let catalog = [], sel = null;               // sel = { phone, model }
 const FALLBACK = { size: "512x512", aspect_ratio: "1:1", steps: 20, cfg: 7, scheduler: "dpm", strength: 0.7, seed: "" };
 let opts = { ...FALLBACK, key: "" };
-const save = () => store.set("ld-opts", JSON.stringify(opts));
+const save = () => store.set("ld-opts", JSON.stringify({ opts, prompt: $("prompt").value, neg: $("neg").value }));
+function restoreSettings() {
+  let saved; try { saved = JSON.parse(store.get("ld-opts")); } catch {}
+  if (!saved?.opts) return;
+  opts = { ...opts, ...saved.opts };
+  $("prompt").value = saved.prompt; $("neg").value = saved.neg;
+  samplePrompt = opts.prompt || null;
+  if (opts.seed) $("adv").open = true;       // a remembered seed repeats the same picture: show it
+}
 const capabilities = () => sel?.model?.capabilities || sel?.model || {};   // /api/models sends them flat on the model
 const modelDefaults = () => {
   const d = capabilities().defaults || {}, s = capabilities().sizes || {};
@@ -808,7 +817,7 @@ function renderDevices() {
   $("restore").disabled = !sel?.model;
   $("modelrefresh").disabled = !devices().length || waiting || requestPending;
   $("device").value = sel?.phone.id || "";
-  $("go").disabled = waiting || requestPending || backendLost || quitting || stopped || !sel?.model || !available(sel.phone);
+  $("go").disabled = waiting || requestPending || refLoading || referenceLoading || backendLost || quitting || stopped || !sel?.model || !available(sel.phone);
   // Actions for the phone in use, plus the ones that need fixing (unreachable, unplugged...).
   const actions = list.filter((p) => p.id === sel?.phone.id || !available(p)).map((p) => {
     const state = phoneState(p), disabled = waiting || requestPending || backendLost || quitting || stopped ? "disabled" : "";
@@ -999,56 +1008,74 @@ $("referencelist").onclick = (event) => {
   $("referenceerror").textContent = ""; renderReferences(); renderMemory();
   ($("referencelist").querySelector(`[data-remove-reference="${index}"]`) || $("addreferences")).focus();
 };
+/* A picture above the backend's limits is made smaller here. No detail is lost: the app never uses more than 2048 px on the shorter side. */
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"], IMAGE_BYTES = 6 * 1024 * 1024, IMAGE_PIXELS = 16000000;
+async function fitImage(file) {
+  if (!IMAGE_TYPES.includes(file?.type)) throw new Error(t("image_limit"));
+  let picture;
+  try { picture = await createImageBitmap(file); } catch {
+    // <img> and the app also read a JPEG that lost its last bytes; references are re-encoded and cannot use one.
+    if (editMode !== "references" && file.size <= IMAGE_BYTES) return file;
+    throw new Error(t("bad_image"));
+  }
+  const { width, height } = picture;
+  if (file.size <= IMAGE_BYTES && width * height <= IMAGE_PIXELS) return file;
+  const scale = Math.min(1, 2048 / Math.min(width, height), Math.sqrt(IMAGE_PIXELS / (width * height)));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)));
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingQuality = "high"; ctx.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  for (const quality of [0.95, 0.85, 0.7]) {
+    const smaller = await canvas.convertToBlob({ type: "image/jpeg", quality });
+    if (smaller.size <= IMAGE_BYTES) return smaller;
+  }
+  throw new Error(t("too_large"));
+}
+const readImage = async (file) => {
+  const fitted = await fitImage(file);
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reader.onabort = () => reject(new Error(t("bad_image")));
+    reader.readAsDataURL(fitted);
+  });
+};
 async function addReferences(files) {
   if (referenceLoading || editMode !== "references" || capabilities().reference_edit !== true) return;
   const chosen = [...files], limit = capabilities().max_references;
   $("referenceerror").textContent = "";
   if (references.length + chosen.length > limit) { $("referenceerror").textContent = t("edit_count", limit); return; }
-  if (chosen.some((file) => !["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 6 * 1024 * 1024)) {
+  if (chosen.some((file) => !IMAGE_TYPES.includes(file.type))) {
     $("referenceerror").textContent = t("edit_limit", limit); return;
   }
   const key = `${sel.phone.id}/${sel.model.id}`;
-  referenceLoading = true; renderReferences();
+  referenceLoading = true; renderReferences(); renderDevices();
   try {
     const loaded = [];
-    for (const file of chosen) {
-      const data = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reader.onabort = () => reject(new Error());
-        reader.readAsDataURL(file);
-      });
-      loaded.push({ data });
-    }
+    for (const file of chosen) loaded.push({ data: await readImage(file) });
     if (editMode === "references" && capabilities().reference_edit === true && key === `${sel?.phone.id}/${sel?.model.id}`) references.push(...loaded);
-  } catch { $("referenceerror").textContent = t("bad_image"); }
-  finally { referenceLoading = false; $("referencefiles").value = ""; renderReferences(); renderMemory(); }
+  } catch (e) { $("referenceerror").textContent = e.message; }
+  finally { referenceLoading = false; $("referencefiles").value = ""; renderReferences(); renderDevices(); renderMemory(); }
 }
 $("referencefiles").onchange = () => addReferences($("referencefiles").files);
-function setRef(file, name) {
-  if (!file || !["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 6 * 1024 * 1024) {
-    $("referenceerror").textContent = t("image_limit"); return;
-  }
-  const r = new FileReader();
-  r.onload = () => {
+let refSerial = 0, refLoading = false;
+async function setRef(file, name) {
+  const serial = ++refSerial;
+  refLoading = true; renderDevices();        // Generate waits: a big photo takes a moment
+  try {
+    const data = await readImage(file);
+    if (serial !== refSerial) return;
     $("referenceerror").textContent = "";
-    resetMask(); refReady = false; refData = r.result; refName = name;
+    resetMask(); refReady = false; refData = data; refName = name;
     $("refimg").src = refData; $("refbox").hidden = false; $("pick").hidden = true;
     renderMask(); renderMemory();
-  };
-  r.onerror = r.onabort = () => { $("referenceerror").textContent = t("bad_image"); };
-  r.readAsDataURL(file);
+  } catch (e) { if (serial === refSerial) $("referenceerror").textContent = e.message; }
+  finally { if (serial === refSerial) { refLoading = false; renderDevices(); } }
 }
-$("refimg").onload = () => {
-  if ($("refimg").naturalWidth * $("refimg").naturalHeight > 16000000) {
-    $("clearref").onclick(); $("referenceerror").textContent = t("image_limit"); return;
-  }
-  refReady = true; renderMask();
-};
+$("refimg").onload = () => { refReady = true; renderMask(); };
 $("refimg").onerror = () => { $("clearref").onclick(); $("referenceerror").textContent = t("bad_image"); };
 $("pick").onclick = () => $("file").click();
 $("file").onchange = () => { const f = $("file").files[0]; if (f) setRef(f, f.name); };
-$("clearref").onclick = (e) => { refData = refName = null; refReady = false; resetMask(); $("file").value = ""; $("refbox").hidden = true; $("pick").hidden = false; renderMask(); renderMemory(); if (e) $("pick").focus(); };
+$("clearref").onclick = (e) => { refSerial++; refLoading = false; refData = refName = null; refReady = false; resetMask(); $("file").value = ""; $("refbox").hidden = true; $("pick").hidden = false; renderMask(); renderDevices(); renderMemory(); if (e) $("pick").focus(); };
 let pasteArmed = 0;                          // an image paste is taken only right after "Paste"
 const disarm = () => { pasteArmed = 0; $("pastenow").hidden = true; };
 $("pastebtn").onclick = async () => {
@@ -1170,8 +1197,9 @@ function exportMask() {
 
 /* token counter (only while a model is loaded) */
 let tokTimer;
+$("neg").oninput = save;
 $("prompt").oninput = () => {
-  clearTimeout(tokTimer);
+  save(); clearTimeout(tokTimer);
   tokTimer = setTimeout(async () => {
     try {
       const d = await (await fetch("/api/tokenize", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -1433,12 +1461,22 @@ function renderProgress(box) {
     return `<li class="${state}"><span class="mark">${state === "done" ? "✓" : ""}</span>
       <span class="what">${esc(t("st_" + name))}${sub ? `<small>${esc(sub)}</small>` : ""}</span><span class="dur">${esc(dur)}</span></li>`;
   }).join("");
-  box.innerHTML = `<div class="prog" role="status" aria-live="polite">
+  const markup = `<div class="prog" role="status" aria-live="polite">
     <h3>${t(waitingFor === "connecting" ? "prog_connect" : waitingFor === "stopping" ? "st_stop" : "prog_title")}</h3>
     <p class="facts">${esc(facts)}</p>
     <div class="bar ${frac == null ? "indet" : ""}"><i style="transform:scaleX(${frac == null ? 1 : frac.toFixed(3)})"></i></div>
     <div class="times"><span><b>${fmtS(elapsed)}</b> ${t("elapsed")}</span><span>${left != null ? t("left", fmtS(left)) : ""}</span></div>
     <ol class="steps">${rows}</ol></div>`;
+  // The button stays outside what is redrawn every second, so a click or the keyboard focus is not lost.
+  const body = box.querySelector("#progbody"), id = waitingFor === "generating" ? j?.id : null;
+  if (body && body.dataset.job === String(id)) { body.innerHTML = markup; return; }
+  box.innerHTML = `<div class="progbox"><div id="progbody" data-job="${esc(id)}">${markup}</div>
+    ${id != null ? `<div class="actions"><button type="button" class="btn small ghost" id="cancelgen" data-i="quit_cancel">${esc(t("quit_cancel"))}</button></div>` : ""}</div>`;
+  if (id != null) $("cancelgen").onclick = async () => {
+    $("cancelgen").disabled = true;
+    try { await post("/api/cancel", { id }); } catch { if ($("cancelgen")) $("cancelgen").disabled = false; }
+    schedulePoll(0);
+  };
 }
 
 function reuse(m) {
@@ -1535,7 +1573,8 @@ async function pollStatus() {
       const failedPhone = job?.phone_id;
       waiting = false; $("go").disabled = false; job = null; renderStatus();
       const msg = s.error && errorMessage(s.error);
-      if (s.error && connectionView) view = { ...connectionView, err: msg };
+      if (s.error?.code === "cancelled") { if (view.kind !== "image") view = { kind: "empty" }; }
+      else if (s.error && connectionView) view = { ...connectionView, err: msg };
       else if (s.error && s.diagnosis) view = { kind: "error", msg, diagnosis: s.diagnosis, phone_id: failedPhone || lastRequest?.phone_id };
       else if (s.error && !anyPhone()) view = { kind: "connect", err: msg };
       else if (s.error) view = { kind: "error", msg };
@@ -1624,7 +1663,7 @@ document.addEventListener("visibilitychange", () => {
   clearTimeout(pollTimer); if (!document.hidden) schedulePoll(0);
   if (!document.hidden && view.kind === "connect") renderStage();
 });
-sync(); applyLang(); loadModels(); loadGallery(); schedulePoll(0);
+restoreSettings(); sync(); applyLang(); loadModels(); loadGallery(); schedulePoll(0);
 setInterval(() => { if (!document.hidden && !backendLost && !stopped && view.kind === "progress") renderStage(); }, 1000);   // keep the clocks moving between polls
 </script>
 </body>

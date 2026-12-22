@@ -88,7 +88,7 @@ image data-URL prefix.
 
 | Input limit | Value |
 |---|---|
-| Each input file | 6 MiB and 16,000,000 decoded pixels (16 megapixels) |
+| Each input file | 6 MiB and 16,000,000 decoded pixels (16 megapixels); the page makes a larger picture smaller first |
 | Request cap | 32 MiB; three base64 input files fit inside it |
 | Each downscaled reference | At most 1,048,576 pixels (about 1 MP) |
 
@@ -123,8 +123,9 @@ Inpainting stays on the image-plus-mask path. A canvas with no white pixels
 exports no mask and shows a short hint, so the phone receives ordinary image-to-image.
 
 Single-image sources and masks also have a 6 MiB file-size and 16,000,000-pixel
-limit on the desktop backend. The page checks source file type and size before
-reading it, then rejects an oversized decoded image before it can be submitted.
+limit on the desktop backend. The page refuses other file types and makes a picture
+above either limit smaller before sending it: a JPEG whose shorter side is at most
+2048 pixels, the longest side the app can generate. The CLI does not, and refuses it.
 The app's decoder reads neither WebP nor the EXIF orientation, so the backend turns
 such a source upright and sends it as JPEG at quality 95 (a mask as PNG). Any other
 PNG or JPEG is sent unchanged.
@@ -334,9 +335,18 @@ If navigation fails, it asks the user to open host mode manually.
 ### Memory refresh and unloading
 
 **Unload model** frees phone memory between images; it does not cancel a running
-generation. Advisory memory refresh uses one 15-second timer while visible and
+generation (see [Cancelling](#cancelling)). Advisory memory refresh uses one 15-second timer while visible and
 idle, plus selection changes or an explicit refresh. At most one memory request
 is in flight. Ordinary status polls do not request memory.
+
+### Cancelling
+
+**Cancel** posts the job's `id` to `/api/cancel`, which answers `cancelled: false` when
+that job is no longer running, so a late click cannot stop the next image. The desktop
+closes its connection to the phone, and the job ends with the error code `cancelled` and
+no diagnosis. According to its source, Local Dream notices the closed connection when it reports
+the current step, and aborts; an image requested in the meantime waits for that. A model that was loading
+keeps loading. An image that was already being saved is kept.
 
 ### Connection loss and quitting
 
@@ -420,6 +430,9 @@ is explanatory text ignored by the code. The default output folder is
 | `OUT/phones.json` | Phone names, transport, LAN host or USB hardware serial, owned port pair and cached models |
 | `OUT/locks/` | OS file locks for the registry and each phone |
 | `OUT/studio.log` | Start, operation and error-code log |
+
+The page keeps the language, the last model of each phone, the settings, the prompt and
+the negative prompt in the browser's `localStorage`. Pictures you added and painted masks are not restored.
 
 Registry writes and completed image/metadata files use temporary files plus atomic
 replacement. Old `adb_port` records are migrated when the registry is used by an

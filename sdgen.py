@@ -332,10 +332,30 @@ class _ControlRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class _WatchedHTTP(urllib.request.HTTPHandler):
+    """Call `watch` before each connection and with its socket after, so that another thread can stop the work."""
+    def __init__(self, watch):
+        super().__init__()
+        self.watch = watch
+
+    def http_open(self, req):
+        def connection(*args, **kwargs):
+            conn = http.client.HTTPConnection(*args, **kwargs)
+            connect = conn.connect
+
+            def connect_and_report():
+                self.watch(None)
+                connect()
+                self.watch(conn.sock)
+            conn.connect = connect_and_report
+            return conn
+        return self.do_open(connection, req)
+
+
 class Api:
-    def __init__(self, ctl_base: str, gen_base: str, *, trusted=None, challenge=None):
+    def __init__(self, ctl_base: str, gen_base: str, *, trusted=None, challenge=None, watch=_noop):
         self.ctl_base, self.gen_base = ctl_base.rstrip("/"), gen_base.rstrip("/")
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _ControlRedirect())
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _ControlRedirect(), _WatchedHTTP(watch))
         self._desktop_token = None
         self.trusted = registered_control(self.ctl_base) if trusted is None else trusted
         self.challenge = challenge
@@ -618,8 +638,8 @@ def endpoints(phone: dict) -> tuple[str, str]:
     raise PhoneError("bad_param", "transport must be lan or usb")
 
 
-def api(phone: dict) -> Api:
-    return Api(*endpoints(phone))
+def api(phone: dict, watch=_noop) -> Api:
+    return Api(*endpoints(phone), watch=watch)
 
 
 def add_lan(host: str, name: str | None = None) -> dict:
@@ -1855,7 +1875,8 @@ def _save_image(img: Image.Image, meta: dict) -> Path:
 
 def generate(prompt: str, *, phone_id=None, model_id=None, width=None, height=None, aspect_ratio=None,
              neg=None, steps=None, cfg=None, scheduler=None, seed=None, image_b64=None, strength=None,
-             mask_b64=None, reference=None, reference_images=None, progress=_noop, stage=_noop, warning=_noop, context=None) -> tuple[Path, dict]:
+             mask_b64=None, reference=None, reference_images=None, progress=_noop, stage=_noop, warning=_noop, context=None,
+             watch=_noop) -> tuple[Path, dict]:
     phone = get_phone(phone_id)
     with phone_lock(phone):
         args = dict(model_id=model_id, width=width, height=height, aspect_ratio=aspect_ratio, neg=neg,
@@ -1867,7 +1888,7 @@ def generate(prompt: str, *, phone_id=None, model_id=None, width=None, height=No
         if phone.get("models"):
             prepare(phone, prompt, **args)                   # known invalid input never reaches I/O
         stage("connect")
-        client = api(phone)
+        client = api(phone, watch)
         ensure_host(phone, stage, client)
         info = client.info()
         state = info.get("app_state") if isinstance(info.get("app_state"), dict) else {}
