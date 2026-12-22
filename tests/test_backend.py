@@ -4,19 +4,21 @@ import io
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
 
+import paths
 import sdgen
 import studio
 from tests.fakeld import FakeLD, model, result
@@ -171,6 +173,17 @@ class ConfigAndTransportTests(BackendCase):
         self.assertEqual(sdgen.phones(), [])
         sdgen.stop()
 
+    def test_unusable_config_is_reported_and_notepad_encoding_accepted(self):
+        folder = self.out / "pictures"
+        self.config.write_text(json.dumps({"out": str(folder)}), encoding="utf-8-sig")
+        self.assertEqual(sdgen.load_config(self.config), {"out": str(folder)})
+        self.assertEqual(paths.output_dir(), folder)
+        for text in ('{"out": "D:\\Pictures"}', '{"out": 5}', "[]"):
+            with self.subTest(text=text), redirect_stderr(io.StringIO()) as errors:
+                self.config.write_text(text, encoding="utf-8")
+                self.assertEqual(sdgen.load_config(self.config), {})
+                self.assertIn(self.config.name, errors.getvalue())
+
     def test_child_config_override_and_default_output(self):
         script = 'import sdgen,json; print(json.dumps({"out":str(sdgen.OUT),"config":sdgen.CFG}))'
         for config, expected in (({"out": str(self.out)}, self.out), ({}, Path.home() / "LocalDreamDesktop")):
@@ -244,6 +257,53 @@ class ConfigAndTransportTests(BackendCase):
             run.assert_not_called()
             popen.assert_not_called()
         self.assertEqual(self.adb_state()["calls"], [])
+
+    def test_adb_trouble_does_not_take_a_wifi_phone_offline(self):
+        self.fake()
+        self.record()
+        self.set_adb(devices={"example-usb": "device"})   # answers with an empty serial number
+        working = sdgen._adb_raw
+
+        def stuck(*args, **kwargs):
+            raise sdgen.PhoneError("timeout")
+
+        def broken_device(*args, **kwargs):
+            if "getprop" in args:
+                raise sdgen.PhoneError("no_adb")
+            return working(*args, **kwargs)
+
+        for adb in (stuck, broken_device, working):
+            with self.subTest(adb=getattr(adb, "__name__", "")), patch.object(sdgen, "_adb_raw", adb):
+                status = sdgen.phone_status()
+                self.assertEqual([p["state"] for p in status["phones"]], ["ready"])
+                self.assertFalse(status["usb_new"])      # it cannot be added: do not retry every four seconds
+
+    def test_usb_phone_with_wifi_off_is_added(self):
+        self.set_adb(devices={"example-usb": "device"}, props={"example-usb": {"ro.serialno": "example-hardware"}})
+        working = sdgen._adb_raw
+
+        def without_wlan0(*args, **kwargs):
+            if any("wlan0" in arg for arg in args):
+                raise sdgen.PhoneError("no_adb", "adb command failed")
+            return working(*args, **kwargs)
+
+        with patch.object(sdgen, "_adb_raw", without_wlan0):
+            self.assertEqual(len(sdgen.connect_usb()), 1)
+        self.assertEqual([p["serialno"] for p in sdgen.phones()], ["example-hardware"])
+
+    def test_usb_phone_whose_address_is_unknown_is_not_added_twice(self):
+        self.record(host="192.0.2.5")
+        self.set_adb(devices={"example-usb": "device"}, props={"example-usb": {"ro.serialno": "example-hardware"}})
+        working = sdgen._adb_raw
+
+        def stuck(*args, **kwargs):
+            if any("wlan0" in arg for arg in args):
+                raise sdgen.PhoneError("timeout", "adb timed out")
+            return working(*args, **kwargs)
+
+        with patch.object(sdgen, "_adb_raw", stuck):
+            self.code("timeout", sdgen.connect_usb)
+        self.assertEqual(len(sdgen.phones()), 1)
 
     def test_lan_control_down_does_not_try_adb(self):
         phone = self.record()
@@ -707,6 +767,65 @@ class ModelAndGenerationTests(BackendCase):
         self.assertEqual(body["mask"], image)
         self.assertEqual(body["denoise_strength"], 0)
 
+    def test_damaged_exif_and_16_bit_gray_do_not_spoil_a_picture(self):
+        def encoded(image, fmt, **options):
+            with io.BytesIO() as buffer:
+                image.save(buffer, format=fmt, **options)
+                return base64.b64encode(buffer.getvalue()).decode()
+
+        def middle(value):
+            with Image.open(io.BytesIO(base64.b64decode(value))) as image:
+                return image.convert("RGB").getpixel((image.width // 2, image.height // 2))
+
+        for fmt in ("PNG", "WEBP", "JPEG"):
+            for exif in (b"broken", b"MM\0*\0\0\0\x08\0", b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x09\0\0\0\xff"):
+                with self.subTest(fmt=fmt, exif=exif):
+                    value = encoded(Image.new("RGB", (64, 32), (155, 155, 155)), fmt, exif=b"Exif\0\0" + exif)
+                    self.assertAlmostEqual(middle(sdgen.image_data(value))[0], 155, delta=2)
+                    self.assertAlmostEqual(middle(sdgen.reference_data([value])[0])[0], 155, delta=2)
+        # A tag of the wrong type beside a good orientation, an XMP orientation that browsers and the app ignore,
+        # and a photo that lost its last bytes.
+        def tiff(*entries):
+            body = b"".join(struct.pack(">HHI4s", *entry) for entry in entries)
+            return b"Exif\0\0MM\0*\0\0\0\x08" + struct.pack(">H", len(entries)) + body + b"\0\0\0\0"
+
+        photo = Image.new("RGB", (64, 32), (155, 155, 155))
+        xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description tiff:Orientation="6"/></x:xmpmeta>'
+        cut = base64.b64encode(base64.b64decode(encoded(photo, "JPEG"))[:-2]).decode()
+        for value, size in ((encoded(photo, "JPEG", exif=tiff((0x0112, 3, 1, b"\0\6\0\0"), (0x011A, 2, 4, b"abc\0"))), (32, 64)),
+                            (encoded(photo, "JPEG", xmp=xmp), (64, 32)), (cut, (64, 32))):
+            with Image.open(io.BytesIO(base64.b64decode(sdgen.image_data(value)))) as image:
+                self.assertEqual(image.size, size)
+        rotated = Image.Exif()
+        rotated[0x0112] = 6
+        gray = encoded(Image.new("I;16", (64, 32), 40000), "PNG", exif=rotated)
+        for value in (sdgen.image_data(gray), sdgen.reference_data([gray])[0]):
+            self.assertAlmostEqual(middle(value)[0], 155, delta=2)
+
+    def test_source_the_app_cannot_read_is_converted_and_turned_upright(self):
+        # The app's decoder has no WebP support and ignores the EXIF orientation.
+        def encoded(fmt, **extra):
+            buffer = io.BytesIO()
+            with Image.new("RGB", (80, 40), "red") as source:
+                source.paste("blue", (40, 0, 80, 40))
+                source.save(buffer, format=fmt, **extra)
+            return base64.b64encode(buffer.getvalue()).decode()
+
+        exif = Image.Exif()
+        exif[274] = 6
+        phone = {"models": [model()], "use_img2img": True}
+        for source, size in ((encoded("WEBP", lossless=True), (80, 40)), (encoded("JPEG", exif=exif), (40, 80)),
+                             (encoded("PNG", exif=exif), (40, 80))):
+            _, body = sdgen.prepare(phone, "garden", image_b64=source, mask_b64=source)
+            for key, fmt in (("image", "JPEG"), ("mask", "PNG")):
+                with self.subTest(size=size, key=key), \
+                        Image.open(io.BytesIO(base64.b64decode(body[key], validate=True))) as sent:
+                    self.assertEqual((sent.format, sent.size), (fmt, size))
+                    self.assertFalse(sent.getexif())
+                    self.assertGreater(sent.convert("RGB").getpixel((10, 10))[0], 240)
+        upright = encoded("JPEG")
+        self.assertEqual(sdgen.prepare(phone, "garden", image_b64=upright)[1]["image"], upright)
+
     def test_bad_input_is_rejected_before_http_or_adb(self):
         self.record()
         with patch.object(sdgen, "api", side_effect=AssertionError("request before validation")):
@@ -859,6 +978,25 @@ class ModelAndGenerationTests(BackendCase):
             self.assertEqual(len(fake.posts("/generate")), before + 1)
         self.assertEqual(list(self.out.glob("*/*.png")), [])
 
+    def test_answer_that_is_not_http_is_a_phone_error(self):
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+
+        def answer():
+            for _ in range(2):
+                client, _ = server.accept()
+                with client:
+                    client.sendall(b"not http\r\n\r\n")
+                    client.shutdown(socket.SHUT_WR)
+                    while client.recv(65536):       # closing with unread data would reset the connection
+                        pass
+
+        threading.Thread(target=answer, daemon=True).start()
+        base = "http://127.0.0.1:%d" % server.getsockname()[1]
+        client = sdgen.Api(base, base)
+        self.code("stream_broken", client.generate, {})
+        self.assertFalse(client.health())
+
     def test_broken_stream_preserves_transport_or_worker_evidence(self):
         fake = self.fake()
         self.record()
@@ -935,10 +1073,25 @@ class ModelAndGenerationTests(BackendCase):
             status, data = self.cli(*args)
             self.assertEqual(status, 0)
             self.assertTrue(data["ok"])
+        # The message has to say what to do: neither is a problem with the configuration.
+        status, data = self.cli("gen", "garden", "--image", str(self.out / "missing.png"))
+        self.assertEqual((status, data["error"]), (1, "bad_image"))
+        self.assertIn("missing.png", data["detail"])
+        status, data = self.cli("gen", "garden", "--model", "just-downloaded")
+        self.assertEqual((status, data["error"]), (1, "model_missing"))
+        self.assertIn("models", data["detail"])
         with patch.object(sdgen, "open_host_mode") as host:
             self.assertEqual(self.cli("host-mode", "--phone", "example")[0], 0)
             host.assert_called_once()
         self.assertTrue(fake.requests)
+
+    def test_cli_path_outside_the_console_encoding_is_not_a_failure(self):
+        console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        saved = Path("\u041a\u0430\u0440\u0442\u0438\u043d\u043a\u0438") / "image.png"
+        with patch.object(sdgen, "generate", return_value=(saved, {})), redirect_stdout(console):
+            self.assertEqual(sdgen.main(["gen", "garden"]), 0)
+        console.flush()
+        self.assertIn(b"image.png", console.buffer.getvalue())
 
     def test_cli_subprocess_one_json_and_exit_status(self):
         fake = self.fake()
@@ -985,7 +1138,7 @@ class StudioTests(BackendCase):
     def test_host_origin_allowlist_and_exclusive_bind(self):
         for headers in ({"Host": "foreign.example"}, {"Origin": "https://foreign.example"},
                         {"Origin": f"http://127.0.0.1:{self.port}/"}, {"Origin": "null"}, {"Origin": "http://["}):
-            status, data = self.request("POST", "/api/stop", {}, headers)
+            status, data = self.request("POST", "/api/stop", headers=headers)
             self.assertEqual(status, 403)
             self.assertEqual(data["error"], "bad_host")
         status, _ = self.request("GET", "/api/status", headers={"Origin": f"http://localhost:{self.port}"})
@@ -1610,7 +1763,11 @@ class StudioTests(BackendCase):
         self.assertEqual(data["phone"]["transport"], "lan")
         self.assertEqual(self.request("POST", "/api/connect", {})[0], 202)
         self.wait_idle()
+        self.assertTrue(studio.st["phones"]["phones"])
+        studio.st.update(error={"code": "timeout"}, diagnosis={"cause": "unknown"})
         self.assertEqual(self.request("POST", "/api/phones/remove", {"phone_id": p["id"]})[0], 200)
+        self.assertEqual((studio.st["error"], studio.st["diagnosis"]), (None, None))   # the page would show it as this action's
+        self.assertEqual(studio.st["phones"]["phones"], [])   # not "Ready" until the next check
         self.assertEqual(sdgen.phones(), [])
 
     def test_find_it_restores_removed_usb_but_watcher_does_not(self):

@@ -10,7 +10,7 @@ const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[
 const elements = new Map(), timers = new Map(), intervals = new Map(), requests = [];
 let timerID = 0, paired = false, official = false, statusJob = null, focusedElement = null;
 let statusOffline = false, customStatus = null, quitBusy = false, memoryGate = null, fileReads = 0;
-let galleryItems = [];
+let galleryItems = [], modelsFixture = [];
 const statusContract = process.argv.includes("--status-contract");
 if (statusContract) customStatus = JSON.parse(fs.readFileSync(0, "utf8"));
 let lanFailure = false;
@@ -67,6 +67,7 @@ function canvasElement() {
   canvas.hasPointerCapture = (id) => canvas.captured === id;
   canvas.releasePointerCapture = () => { canvas.captured = null; };
   canvas.toDataURL = (mime) => {
+    if (mime === "image/jpeg") return "data:image/jpeg;base64,jpeg-canvas";
     assert.equal(mime, "image/png");
     const chunk = (name, bytes) => {
       const body = Buffer.concat([Buffer.from(name), bytes]), out = Buffer.alloc(body.length + 8);
@@ -109,6 +110,7 @@ const context = vm.createContext({ console, URLSearchParams, navigator: { langua
     let data;
     if (url === "/api/desktop-link") data = { url: "localdream://pair?t=" + "0".repeat(32) + "&n=Example" };
     else if (url === "/api/gallery") data = galleryItems;
+    else if (url === "/api/models") data = modelsFixture;
     else if (url === "/api/discover") data = paired ? [{ host: "192.0.2.50", phone_id: "example", state: "ready", desktop_link: { token_ok: true } }] : [];
     else if (String(url).startsWith("/api/memory")) data = { available_mb: 1000, needed_mb: 1500, low: true };
     else if (url === "/api/status") data = customStatus || { now: Date.now() / 1000, job: statusJob, phones: { phones: paired || official ? [{ id: "example", name: "Example", transport: "lan", state: "ready", features: { desktop_link: !official, app_state: !official } }] : [] } };
@@ -134,7 +136,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
     return;
   }
   const copy = vm.runInContext("I18N", context);
-  const keys = ["unofficial", "refresh_models", "c_scan", "c_recommended", "c_scan_hint", "c_searching", "c_none", "c_discovery_failed", "c_paired", "c_qr_label", "not_paired", "low_memory"];
+  const keys = ["unofficial", "refresh_models", "c_scan", "c_scan_hint", "c_searching", "c_none", "c_discovery_failed", "c_paired", "c_qr_label", "not_paired", "low_memory"];
   keys.push(...Object.keys(vm.runInContext("DIAG_COPY.en", context)));
   keys.push("mask_paint", "mask_hint", "mask_size", "mask_brush", "mask_eraser", "mask_clear", "mask_invert", "mask_undo", "mask_canvas");
   keys.push(...Object.keys(vm.runInContext("EDIT_COPY.en", context)));
@@ -149,6 +151,8 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
     context.testLanguage = language;
     vm.runInContext("lang = testLanguage; applyLang();", context);
     assert.equal(context.document.title, `Local Dream Desktop (${unofficialLabels[language]})`);
+    for (const id of ["prompt", "neg", "steps", "cfg", "seed", "strength"]) assert.ok(elements.get(id).getAttribute("aria-label"), `${language}/${id}`);
+    assert.equal(elements.get("mdesc").textContent, ""); // no phone: do not ask to download a model
   }
   vm.runInContext('lang = "en"; applyLang();', context);
   // No known capability means no QR panel, copy, identity or discovery request.
@@ -328,7 +332,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   await elements.get("f").onsubmit({ preventDefault() {} });
   const maskedRequest = requests.filter((r) => r.url === "/api/generate").at(-1).body;
   assert.equal(maskedRequest.mask, encodedMask);
-  assert.equal(maskedRequest.image, elements.get("maskbase").toDataURL("image/png").split(",")[1]);
+  assert.equal(maskedRequest.image, "jpeg-canvas"); // a detailed photo as PNG passes the 6 MiB limit
   vm.runInContext('waiting = requestPending = false;', context);
   elements.get("paintmask").onclick(); // disable mask, retaining the original source request
   await elements.get("f").onsubmit({ preventDefault() {} });
@@ -569,6 +573,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.ok(elements.get("usbnote").innerHTML.includes(copy.en.c_no_adb));
   assert.ok(elements.get("usbnote").innerHTML.includes("https://developer.android.com/tools/releases/platform-tools"));
   elements.get("choosewifi").onclick();
+  assert.equal(focusedElement, elements.get("choosewifi")); // the redrawn button keeps the keyboard focus
   assert.equal(vm.runInContext("view.connection", context), "wifi");
   // Exercise both an immediate HTTP rejection and an accepted background connect
   // that fails after a busy poll. Neither may discard the selected mode or IP.
@@ -703,10 +708,14 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   await vm.runInContext("pollStatus()", context);
   quitBusy = true;
   await elements.get("quit").onclick();
+  await elements.get("quit").onclick();
   assert.ok(elements.get("stage").innerHTML.includes(copy.en.quit_after));
+  elements.get("stage").innerHTML += "<!-- same buttons -->";
   await vm.runInContext("pollStatus()", context);
   assert.ok(elements.get("stage").innerHTML.includes(copy.en.quit_after)); // polling must not dismiss the decision
+  assert.ok(elements.get("stage").innerHTML.includes("same buttons")); // nor redraw it, which drops the focus
   elements.get("quitcancel").onclick();
+  assert.notEqual(vm.runInContext("view.kind", context), "quit_busy"); // even after a second click on Quit
   assert.equal(vm.runInContext("quitting", context), false);
   await elements.get("quit").onclick();
   await elements.get("quitafter").onclick();
@@ -719,6 +728,86 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   await vm.runInContext("pollStatus(); schedulePoll(0); refreshMemory()", context);
   assert.equal(requests.length, stoppedRequests);
   assert.equal(timers.has(vm.runInContext("pollTimer", context)), false);
+  // A short Wi-Fi drop keeps the chosen settings, the negative prompt and the painted mask.
+  statusOffline = false; quitBusy = false;
+  const droppedPhone = (state) => ({ id: "example", name: "Example", transport: "lan", state, has_lan: true, features: {},
+    models: [{ id: "drop", name: "Drop", family: "sd15", img2img: true, inpaint: true, sizes: { kind: "list", list: [[512, 512], [512, 768]] }, defaults: { width: 512, height: 512, steps: 4, negative_prompt: "model negative" } }] });
+  const reportPhone = async (state, extra = {}) => {
+    modelsFixture = [droppedPhone(state)];
+    customStatus = { now: Date.now() / 1000, quit: true, busy: null, phones: { phones: [droppedPhone(state)] }, ...extra };
+    await vm.runInContext("pollStatus()", context);
+  };
+  vm.runInContext('stopped = quitting = waiting = false; view = { kind: "empty" }; refData = null;', context);
+  await reportPhone("ready");
+  assert.equal(vm.runInContext("opts.key", context), "example/drop");
+  assert.equal(elements.get("neg").value, "model negative");
+  elements.get("neg").value = "my negative";
+  vm.runInContext('refData = "source"; refReady = true; opts = { ...opts, steps: 33, seed: "1234", size: "512x768" }; renderMask(); if (!maskEnabled) $("paintmask").onclick(); maskCommands = [{ kind: "invert" }];', context);
+  await reportPhone("unreachable");
+  assert.equal(elements.get("go").disabled, true);
+  await reportPhone("ready");
+  assert.equal(elements.get("go").disabled, false);
+  assert.deepEqual(JSON.parse(vm.runInContext("JSON.stringify([opts.steps, opts.seed, opts.size, maskCommands.length])", context)), [33, "1234", "512x768", 1]);
+  assert.equal(elements.get("neg").value, "my negative");
+  assert.equal(vm.runInContext("view.kind", context), "empty"); // the connect panel opened by the drop closes again
+  // Another ready phone does not take over during the drop, and defaults need a model to come from.
+  const besideAnother = async (state) => {
+    const both = [droppedPhone(state), { ...droppedPhone("ready"), id: "other", name: "Other" }];
+    modelsFixture = both; customStatus = { ...customStatus, phones: { phones: both } };
+    await vm.runInContext("pollStatus()", context);
+  };
+  await besideAnother("timeout");
+  assert.equal(vm.runInContext("sel.phone.id", context), "example");
+  assert.equal(elements.get("go").disabled, true);
+  await besideAnother("ready");
+  assert.deepEqual(JSON.parse(vm.runInContext("JSON.stringify([opts.key, opts.steps, opts.seed, maskCommands.length])", context)), ["example/drop", 33, "1234", 1]);
+  assert.ok(!elements.get("restore").disabled);
+  vm.runInContext("const chosen = sel; sel = null; renderDevices(); sel = chosen;", context);
+  assert.equal(elements.get("restore").disabled, true);
+  await besideAnother("ready");
+  const galleryLoads = () => requests.filter((r) => r.url === "/api/gallery").length, loadsBefore = galleryLoads();
+  elements.get("lang").value = "en"; elements.get("lang").onchange(); await tick();
+  assert.equal(galleryLoads(), loadsBefore + 1); // the history buttons change language too
+  // What is removed while the phone is away disappears at once, and a connect panel in use stays open.
+  await reportPhone("unreachable");
+  assert.equal(elements.get("maskeditor").hidden, false);
+  elements.get("clearref").onclick({});
+  assert.equal(focusedElement, elements.get("pick")); // the button that was pressed is gone
+  assert.equal(elements.get("maskeditor").hidden, true);
+  vm.runInContext('references = [{ data: "picture-1" }, { data: "picture-2" }];', context);
+  elements.get("referencelist").onclick({ target: { closest: () => ({ dataset: { removeReference: "0" } }) } });
+  assert.ok(!elements.get("referencelist").innerHTML.includes("picture-1"));
+  assert.ok(elements.get("referencelist").innerHTML.includes("picture-2"));
+  elements.get("stage").oninput?.();
+  await reportPhone("ready");
+  assert.equal(vm.runInContext("view.kind", context), "connect");
+  vm.runInContext('references = []; view = { kind: "empty" };', context);
+  // A picture opened from the history during a generation stays open, with a way back to the progress.
+  const running = { busy: "generating", job: { phone_id: "example", model_id: "drop", started: Date.now() / 1000, stages: [["generate", Date.now() / 1000]], progress: [1, 4] } };
+  vm.runInContext('waiting = true; waitingFor = "generating"; view = { kind: "progress" };', context);
+  await reportPhone("ready", running);
+  vm.runInContext('view = { kind: "image", item: { url: "/old.png", meta: {} } }; renderStage();', context);
+  await reportPhone("ready", running);
+  assert.equal(vm.runInContext("view.item?.url", context), "/old.png");
+  assert.ok(!elements.get("stage").innerHTML.includes("undefined")); // a picture without its JSON file
+  assert.ok(!elements.get("stage").innerHTML.includes('id="reuse"'));
+  assert.ok(elements.get("status").innerHTML.includes(copy.en.prog_title));
+  vm.runInContext("reuse({})", context);
+  assert.equal(vm.runInContext("opts.size", context), "512x768");
+  elements.get("showprogress").onclick();
+  assert.equal(vm.runInContext("view.kind", context), "progress");
+  assert.ok(!elements.get("status").innerHTML.includes(copy.en.prog_title));
+  const memoryBeforeEnd = requests.filter((r) => r.url.startsWith("/api/memory")).length;
+  vm.runInContext('view = { kind: "image", item: { url: "/old.png", meta: {} } }; renderStatus();', context);
+  await reportPhone("ready", { last: { url: "/new.png", meta: {} } });
+  assert.ok(!elements.get("status").innerHTML.includes(copy.en.prog_title)); // no way back to a job that ended
+  assert.equal(requests.filter((r) => r.url.startsWith("/api/memory")).length, memoryBeforeEnd + 1); // no "? GB" until the next timer
+  assert.equal(vm.runInContext("view.item?.url", context), "/new.png");
+  // Neither does a connection started in the background take the picture away.
+  await reportPhone("ready", { busy: "connecting", job: { started: Date.now() / 1000, stages: [] } });
+  assert.equal(vm.runInContext("waiting", context), true);
+  await reportPhone("ready");
+  assert.equal(vm.runInContext("[waiting, view.item?.url].join()", context), "false,/new.png");
   // Idle quit also terminates polling immediately after an acknowledged response.
   statusOffline = false; quitBusy = false;
   vm.runInContext('stopped = quitting = waiting = false;', context);

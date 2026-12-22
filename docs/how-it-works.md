@@ -125,6 +125,9 @@ exports no mask and shows a short hint, so the phone receives ordinary image-to-
 Single-image sources and masks also have a 6 MiB file-size and 16,000,000-pixel
 limit on the desktop backend. The page checks source file type and size before
 reading it, then rejects an oversized decoded image before it can be submitted.
+The app's decoder reads neither WebP nor the EXIF orientation, so the backend turns
+such a source upright and sends it as JPEG at quality 95 (a mask as PNG). Any other
+PNG or JPEG is sent unchanged.
 
 ### Memory, metadata and test coverage
 
@@ -207,7 +210,8 @@ canvas size or aspect clears the drawing. SDXL/Anima still apply their centered
 aspect crop after generation, so paint inside that output region.
 
 For masked requests only, the page center-crops the source to the native canvas,
-displays that same source beneath the brush and sends both as PNG. The mask is
+displays that same source beneath the brush and sends it as JPEG at quality 95: as
+PNG, a detailed photo at 2048×2048 can exceed the 6 MiB limit. The mask is a PNG,
 opaque black/white: white repaints, black preserves, gray means partial influence.
 
 `studio.py` already forwards `mask` to `sdgen.prepare`; the client strips any
@@ -405,7 +409,7 @@ selects the executable-adjacent path before importing `sdgen` in a frozen build;
 configuration is never read from the bundle's internal resource folder.
 
 Missing or invalid config is
-treated as empty. `local.example.json` is a comments-free template; `_config_help`
+treated as empty; an invalid one also prints a warning on standard error. `local.example.json` is a comments-free template; `_config_help`
 is explanatory text ignored by the code. The default output folder is
 `~/LocalDreamDesktop`; `out` supports home and environment-variable expansion.
 

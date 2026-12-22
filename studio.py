@@ -14,6 +14,7 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
+from contextlib import suppress
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -420,7 +421,8 @@ class Handler(BaseHTTPRequestHandler):
                     path, meta = sdgen.generate(prompt, phone_id=phone_id, **args, progress=progress, stage=stage, context=diagnosis_request)
                     with state_lock:
                         st["last"] = {"url": f"/out/{path.parent.name}/{path.name}", "meta": meta}
-                    log(f"generated {path.name}")
+                    with suppress(OSError):              # the picture is saved: a full disk must not report a failure
+                        log(f"generated {path.name}")
             elif self.path == "/api/delete":
                 url = body.get("url")
                 p = out_path(url)
@@ -447,11 +449,17 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/phones/transport":
                 if not phone_id:
                     raise sdgen.PhoneError("bad_param", "phone_id required")
-                return self.json({"phone": sdgen.public_phone(sdgen.set_transport(phone_id, body.get("transport")))})
+                phone = sdgen.set_transport(phone_id, body.get("transport"))
+                with state_lock:                     # no job starts here to clear the last failure
+                    st.update(error=None, diagnosis=None)
+                return self.json({"phone": sdgen.public_phone(phone)})
             elif self.path == "/api/phones/remove":
                 if not phone_id:
                     raise sdgen.PhoneError("bad_param", "phone_id required")
                 sdgen.remove_phone(phone_id)
+                with state_lock:
+                    st.update(error=None, diagnosis=None, phones={
+                        **st["phones"], "phones": [p for p in st["phones"]["phones"] if p["id"] != phone_id]})
                 return self.json({"removed": True})
             elif self.path == "/api/connect":
                 fn = lambda: reconnect(include_ignored=True)

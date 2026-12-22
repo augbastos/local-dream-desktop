@@ -5,6 +5,31 @@
 - Minimum Python is now 3.11 and Pillow 13 is required. Pillow 13 carries the
   fixes for the open Pillow security advisories and needs Python 3.11 or newer.
 
+- A short Wi-Fi drop no longer resets the settings, erases a painted mask or moves the
+  page to another phone.
+
+- Image-to-image accepts WebP sources and keeps photos upright; before, the app
+  received them as they were and could not read WebP or the rotation.
+
+- A detailed photo with a mask is no longer refused as larger than 6 MiB.
+
+- A picture opened from the history stays open while another one is being made,
+  and a file dropped beside the button no longer replaces the page.
+
+- A stuck adb or a faulty USB device no longer takes phones on Wi-Fi offline, and a
+  USB phone whose Wi-Fi is off can be added.
+
+- A connection made in the background no longer closes the open picture. A picture
+  without its JSON file opens without blank details, and unnamed form fields now have
+  screen-reader names.
+
+- An unusable `local.json` prints a warning, and one saved by Notepad with a
+  byte-order mark is read. The error for a missing `--image` file names it, and
+  the one for an unknown `--model` says how to list the models.
+
+- Removing a phone or switching its connection after a failed image no longer shows that
+  failure again, and the buttons that ask before quitting keep the keyboard focus.
+
 ## 0.1.0 — October 2026
 
 First public release candidate.
