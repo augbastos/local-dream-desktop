@@ -80,6 +80,7 @@ python sdgen.py devices --json
 python sdgen.py gen "A quiet forest at sunrise" --json
 ```
 
+On macOS / Linux, use `.venv/bin/python` from the install step.
 In the Windows package, use `ldd.exe --cli devices --json` instead.
 The full [user guide](docs/user-guide.md) covers setup, editing, troubleshooting and compatibility.
 

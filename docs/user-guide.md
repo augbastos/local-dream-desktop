@@ -90,6 +90,10 @@ each PNG. To change the folder, create `local.json` beside the executable
 {"out": "~/Pictures/LocalDream"}
 ```
 
+On Windows, write the folder with `/` or `\\` (`"D:/Pictures"`). A single `\` starts
+a JSON escape, so it can break the file or change the path. An invalid file is ignored and images go to the default folder: run
+`python sdgen.py devices` (`ldd devices` in the package) to see the warning.
+
 Set `LDPC_CONFIG` to another configuration file path to override the default
 `local.json` location. Configuration is never read from the package's internal
 resource folder. Restart the desktop app after changing this file.
@@ -167,6 +171,7 @@ python sdgen.py devices --json
 python sdgen.py gen "A quiet forest at sunrise" --json
 ```
 
+On macOS / Linux, use `.venv/bin/python` from the install step.
 In the Windows package, use `ldd.exe --cli devices --json` instead.
 The optional assistant skill and other developer details are documented in
 [How it works](how-it-works.md). See also [Engineering notes](ENGINEERING.md)

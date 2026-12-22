@@ -33,11 +33,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import ExifTags, Image
 
 PKG = "io.github.xororz.localdream"
 GEN_PORT, CONTROL_PORT = 8081, 8808
@@ -45,14 +45,15 @@ GEN_PORT, CONTROL_PORT = 8081, 8808
 
 def load_config(path: Path) -> dict:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(value, dict):
-            raise ValueError("configuration must be an object")
+        value = json.loads(path.read_text(encoding="utf-8-sig"))   # Notepad can save with a byte-order mark
+        if not isinstance(value, dict) or not isinstance(value.get("out") or "", str):
+            raise ValueError('expected an object with "out" as text')
         return value
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
         # A bad local config must not prevent stop or produce a traceback on import.
+        print(f"warning: {path} is ignored, so the default folder is used: {e}", file=sys.stderr)
         return {}
 
 
@@ -376,6 +377,8 @@ class Api:
             raise PhoneError(code) from None
         except OSError:
             raise PhoneError("unreachable") from None
+        except http.client.HTTPException:
+            raise PhoneError("stream_broken", "invalid HTTP response") from None
 
     def _json(self, base, path, body=None, timeout=CONTROL_TIMEOUT):
         try:
@@ -508,9 +511,9 @@ def _adb_raw(*args: str, timeout=15) -> str:
     return r.stdout
 
 
-def _devices() -> dict[str, str]:
+def _devices(timeout=15) -> dict[str, str]:
     try:
-        return {p[0]: p[1] for line in _adb_raw("devices").splitlines()
+        return {p[0]: p[1] for line in _adb_raw("devices", timeout=timeout).splitlines()
                 if len(p := line.split()) >= 2 and p[1] in ("device", "unauthorized", "offline")}
     except PhoneError as e:
         if e.code == "no_adb":
@@ -527,7 +530,12 @@ def _prop(serial: str, key: str) -> str:
 
 
 def _wifi_ip(serial: str) -> str | None:
-    m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", _adb_raw("-s", serial, "shell", "ip -4 -o addr show wlan0"))
+    try:
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", _adb_raw("-s", serial, "shell", "ip -4 -o addr show wlan0"))
+    except PhoneError as e:
+        if e.code == "timeout":          # unknown is not "none": _adopt would add the same phone again
+            raise
+        return None                      # some phones remove wlan0 while Wi-Fi is off
     return m.group(1) if m else None
 
 
@@ -1335,13 +1343,18 @@ def phone_status() -> dict:
         adb_available = True
     except PhoneError:
         adb_available = False
-    devs = _devices()
+    devs, authorized = {}, {}
+    with suppress(PhoneError):           # a stuck adb must not hide the phones on Wi-Fi
+        devs = _devices(timeout=5)
+    for s, state in devs.items():
+        if _is_usb(s) and state == "device":
+            with suppress(PhoneError):
+                authorized[s] = _serialno(s)
     # Polling must neither migrate the on-disk registry nor repair USB forwards.
     with _registry_mutex:
         registry = _read_registry()
         records = registry["phones"]
         _migrate(records)
-    authorized = {s: _serialno(s) for s, state in devs.items() if _is_usb(s) and state == "device"}
     out = []
     for p in records:
         state = "unreachable"
@@ -1378,7 +1391,7 @@ def phone_status() -> dict:
                             or (not _is_usb(s) and s.rsplit(":", 1)[0] == p.get("host")))
                             for s, state in devs.items()))})
     known = {p.get("serialno") for p in records} | set(registry.get("ignored_serials", []))
-    return {"phones": out, "usb_new": any(hw not in known for hw in authorized.values()),
+    return {"phones": out, "usb_new": any(hw and hw not in known for hw in authorized.values()),
             "adb_available": adb_available,
             "usb_waiting": any(_is_usb(s) and t == "unauthorized" for s, t in devs.items())}
 
@@ -1602,7 +1615,30 @@ def validate(model, width, height, aspect, steps, cfg, strength, seed):
             raise PhoneError("bad_param", f"{field}: {low}..{high}")
 
 
-def image_data(value: str | None) -> str | None:
+_TURNS = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM,
+          5: Image.Transpose.TRANSPOSE, 6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
+          8: Image.Transpose.ROTATE_90}
+
+
+def _upright(img: Image.Image) -> Image.Image:
+    """Apply the EXIF orientation, as browsers do; without a readable one, return `img` itself."""
+    # Not Pillow's exif_transpose: one malformed tag beside the orientation makes it fail, and it also reads XMP.
+    exif = Image.Exif()
+    try:
+        exif.load(img.info.get("exif", b""))
+        turn = _TURNS.get(exif.get(ExifTags.Base.Orientation))
+    except Exception:                    # Pillow lets SyntaxError, struct.error, TypeError and others out here
+        turn = None
+    return img if turn is None else img.transpose(turn)
+
+
+def _rgb(img: Image.Image) -> Image.Image:
+    # Pillow clips 16-bit gray instead of scaling it, which turns the picture white.
+    return (img.point(lambda v: v / 257) if img.mode.startswith("I;16") else img).convert("RGB")
+
+
+def image_data(value: str | None, converted: str = "JPEG") -> str | None:
+    """Validate an image; re-encode only what the app would misread (WebP, EXIF orientation)."""
     if value is None:
         return None
     if not isinstance(value, str) or not value:
@@ -1620,7 +1656,13 @@ def image_data(value: str | None) -> str | None:
         with Image.open(io.BytesIO(raw)) as img:
             if img.format not in ("PNG", "JPEG", "MPO", "WEBP") or img.width * img.height > MAX_REFERENCE_PIXELS:
                 raise PhoneError("bad_image", "use PNG, JPEG or WebP, at most 16 MP")
-            img.verify()
+            if img.format not in ("JPEG", "MPO"):    # Pillow refuses a JPEG that lost its last bytes; the app reads it
+                img.load()
+            oriented = _upright(img)
+            if img.format == "WEBP" or oriented is not img:
+                encoded = io.BytesIO()
+                _rgb(oriented).save(encoded, format=converted, quality=95)
+                value = base64.b64encode(encoded.getvalue()).decode("ascii")
     except (ValueError, OSError, Image.DecompressionBombError):
         raise PhoneError("bad_image", "invalid reference image") from None
     return value
@@ -1650,7 +1692,7 @@ def reference_data(values) -> list[str]:
                 if img.width * img.height > MAX_REFERENCE_PIXELS:
                     raise PhoneError("too_large", "reference image exceeds 16 megapixels")
                 img.load()
-                with ImageOps.exif_transpose(img) as oriented:
+                with _upright(img) as oriented:
                     width, height = oriented.size
                     pixels = width * height
                     if pixels > MAX_REFERENCE_OUTPUT_PIXELS:
@@ -1659,7 +1701,7 @@ def reference_data(values) -> list[str]:
                                     MAX_REFERENCE_OUTPUT_PIXELS / max(width, height))
                         oriented.thumbnail((max(1, int(width * scale)), max(1, int(height * scale))),
                                            Image.Resampling.LANCZOS)
-                    with oriented.convert("RGB") as rgb:
+                    with _rgb(oriented) as rgb:
                         encoded = io.BytesIO()
                         rgb.save(encoded, format="JPEG", quality=95)
         except (ValueError, OSError, Image.DecompressionBombError):
@@ -1679,7 +1721,7 @@ def prepare(phone: dict, prompt: str, *, model_id=None, width=None, height=None,
         raise PhoneError("no_models")
     model = next((m for m in models if m["id"] == model_id), None) if model_id else models[0]
     if model is None:
-        raise PhoneError("model_missing")
+        raise PhoneError("model_missing", "unknown model id; run the models command to refresh and list them")
     c = capabilities(model, phone.get("use_img2img", False))
     if reference_images is not None:
         if not c.get("reference_edit"):
@@ -1703,7 +1745,7 @@ def prepare(phone: dict, prompt: str, *, model_id=None, width=None, height=None,
         raise PhoneError("bad_param", "mask requires an image")
     if mask_b64 is not None and not c["inpaint"]:
         raise PhoneError("bad_param", "inpainting is not supported by this model")
-    image_b64, mask_b64 = image_data(image_b64), image_data(mask_b64)
+    image_b64, mask_b64 = image_data(image_b64), image_data(mask_b64, "PNG")   # a mask must stay lossless
     body = {"prompt": prompt, "negative_prompt": neg, "steps": steps, "cfg": cfg, "scheduler": scheduler,
             "width": width, "height": height, "aspect_ratio": aspect, "use_opencl": False,
             "output_format": "raw", "show_diffusion_process": False}
@@ -1892,7 +1934,10 @@ def generate(prompt: str, *, phone_id=None, model_id=None, width=None, height=No
 
 # --- CLI -----------------------------------------------------------------------------------------
 def b64file(path: str | None) -> str | None:
-    return base64.b64encode(Path(path).read_bytes()).decode() if path else None
+    try:
+        return base64.b64encode(Path(path).read_bytes()).decode() if path else None
+    except OSError as e:
+        raise PhoneError("bad_image", f"cannot read {path}: {e.strerror}") from None
 
 
 def parse_size(value: str):
@@ -1940,6 +1985,9 @@ def main(argv=None) -> int:
         if not json_mode:
             print(message, file=sys.stderr)
 
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # A folder name outside the console's encoding must not turn a saved image into a failure.
+        sys.stdout.reconfigure(errors="backslashreplace")
     try:
         a = ap.parse_args(argv)
         result = {"ok": True}

@@ -40,7 +40,7 @@ def prepare_config() -> None:
 
 def output_dir() -> Path:
     try:
-        config = json.loads(config_path().read_text(encoding="utf-8"))
+        config = json.loads(config_path().read_text(encoding="utf-8-sig"))
         value = config.get("out") if isinstance(config, dict) else None
     except (OSError, ValueError):
         value = None

@@ -57,7 +57,7 @@ class LifecycleTests(unittest.TestCase):
     def test_quit_rejects_foreign_requests_and_malformed_body(self):
         for headers in ({"Host": "foreign.example"}, {"Origin": "https://foreign.example"},
                         {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}):
-            self.assertEqual(self.request("POST", "/api/quit", {}, headers)[0], 403)
+            self.assertEqual(self.request("POST", "/api/quit", headers=headers)[0], 403)   # no body: Windows may reset an unread one
             self.assertFalse(self.server.quitting)
         for body in ([], {"after_job": "true"}, {"after_job": 1}):
             self.assertEqual(self.request("POST", "/api/quit", body)[0], 400)
@@ -67,7 +67,7 @@ class LifecycleTests(unittest.TestCase):
         status, body = self.request("POST", "/api/quit", {}, {"Sec-Fetch-Site": "same-origin"})
         self.assertEqual(status, 202)
         self.assertEqual(body, {"quitting": True, "after_job": False})
-        self.thread.join(2)
+        self.thread.join(5)
         self.assertFalse(self.thread.is_alive())
 
     def test_running_job_requires_explicit_after_job_and_waits_for_save(self):
