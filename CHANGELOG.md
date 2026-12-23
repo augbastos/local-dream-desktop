@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — December 2026
 
 - **Cancel** stops the image being made and frees the page, even when the phone no
   longer answers.
