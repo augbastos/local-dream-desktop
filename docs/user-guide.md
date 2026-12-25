@@ -118,7 +118,7 @@ resource folder. Restart the desktop app after changing this file.
 | “The model failed to load” | Check the model in the phone app or choose another model. |
 | Low memory / “Local Dream closed” | Close other phone apps, try a smaller supported size or fewer references, then reopen host mode and retry. A lost connection alone does not prove low memory. |
 | “Connection lost” in the page | Start Local Dream Desktop again and reopen its page. Check the current job before retrying; generation is not automatically resent. |
-| “Port 47865 is unavailable” or “Another version is still running” | An older Local Dream Desktop keeps running after its tab is closed: open `http://127.0.0.1:47865/`, select **Quit Local Dream Desktop**, then launch again. Otherwise close the application that uses the port; check `studio.log` in the output folder if startup still fails. |
+| “Port 47865 is unavailable” or “Another version of Local Dream Desktop is still running” | An older Local Dream Desktop keeps running after its tab is closed: open `http://127.0.0.1:47865/`, select **Quit Local Dream Desktop**, then launch again. Otherwise close the application that uses the port; check `studio.log` in the output folder if startup still fails. |
 
 ## Compatibility
 
