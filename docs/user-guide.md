@@ -14,10 +14,9 @@ installation is needed. Keep the extracted files together.
 SmartScreen may warn because the app is unsigned. If you trust the download,
 choose **More info → Run anyway**.
 
-**Linux:** a portable `tar.gz` is built and smoke-tested in CI (start, page, quit,
-CLI), but not yet tried with a real phone; [running from source](#run-from-source)
-works too. Extract the whole folder, keep its files together and use the included
-shell launcher.
+**Linux:** [run from source](#run-from-source); no download is published. CI builds and
+smoke-tests a portable package (start, page, quit, CLI), but it has not been tried with a
+real phone.
 
 **macOS:** run from source; no tested package. The package described in
 [Release packaging](../packaging/README.md) is an **UNTESTED, unsigned candidate**:
