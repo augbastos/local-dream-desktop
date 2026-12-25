@@ -15,7 +15,7 @@ _Unofficial companion for Local Dream — your phone runs the model, your PC kee
 
 ## About this Repo
 
-Use Local Dream's host mode from your computer's browser to generate images,
+Use Local Dream's host mode from your computer to generate images,
 paint masks and save pictures with their settings.
 Unofficial companion, not affiliated with [Local Dream](https://github.com/xororz/local-dream).
 
@@ -33,7 +33,8 @@ Version 0.2.0 adds Cancel, settings that survive a reload and large photos (see 
 
 ## What it does
 
-- Opens a local web page that drives Local Dream's host mode on your phone, over Wi-Fi or USB.
+- Opens a local page, in its own window on Windows and in a browser tab elsewhere, that drives
+  Local Dream's host mode on your phone over Wi-Fi or USB.
 - Text-to-image, image-to-image, an inpainting mask brush and reference editing for compatible models.
 - The page shrinks large photos before sending them and has a **Cancel** button for a
   running image.

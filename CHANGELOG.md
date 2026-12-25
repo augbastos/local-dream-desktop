@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- On Windows the page opens in a window of its own, in your default browser when that is
+  Edge, Chrome or Brave and in Edge otherwise. Elsewhere it opens in a browser tab.
+
+- Closing the page now stops the program too. It kept running until **Quit** was used. An
+  image that is being made is finished and saved first.
+
 - **Cancel** frees the page at once, also while the phone is still being reached.
 
 - **Refresh** beside Model updates every phone that answers. Another phone or the USB

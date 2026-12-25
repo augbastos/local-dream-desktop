@@ -11,7 +11,8 @@ const elements = new Map(), timers = new Map(), intervals = new Map(), requests 
 let timerID = 0, paired = false, official = false, statusJob = null, focusedElement = null;
 let statusOffline = false, customStatus = null, quitBusy = false, memoryGate = null, fileReads = 0;
 let galleryItems = [], modelsFixture = [], jpegBytes = 1;
-const stored = new Map();
+const stored = new Map(), session = new Map([["ld-page", "before"]]), beacons = [], pageEvents = {};
+let windowClosed = false;
 const statusContract = process.argv.includes("--status-contract");
 if (statusContract) customStatus = JSON.parse(fs.readFileSync(0, "utf8"));
 let lanFailure = false;
@@ -84,7 +85,8 @@ function canvasElement() {
   };
   return canvas;
 }
-const context = vm.createContext({ console, URLSearchParams, navigator: { language: "en" },
+const context = vm.createContext({ console, URLSearchParams, navigator: { language: "en",
+    sendBeacon(url, body) { beacons.push({ url, ...JSON.parse(body) }); return true; } },
   localStorage: { getItem(key) { return stored.get(key) ?? null; }, setItem(key, value) { stored.set(key, value); } },
   // A picture is { type, size, data } plus the pixels the browser would decode; a smaller copy takes 1 byte a pixel.
   async createImageBitmap(file) { if (file.fail || file.cut) throw new Error(); return { width: file.width || 512, height: file.height || 512 }; },
@@ -103,7 +105,8 @@ const context = vm.createContext({ console, URLSearchParams, navigator: { langua
       return elements.get(id);
     },
     querySelectorAll() { return []; }, addEventListener() {}, createElement: element },
-  window: { scrollTo() {} },
+  window: { scrollTo() {}, close() { windowClosed = true; }, addEventListener(name, fn) { pageEvents[name] = fn; } },
+  sessionStorage: { getItem: (key) => session.get(key) ?? null, setItem: (key, value) => session.set(key, value) },
   setTimeout(fn, delay) { const id = ++timerID; timers.set(id, { fn, delay }); return id; },
   clearTimeout(id) { timers.delete(id); }, setInterval(fn, delay) { const id = ++timerID; intervals.set(id, { fn, delay }); return id; },
   async fetch(url, opts = {}) {
@@ -993,5 +996,17 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   await vm.runInContext("quitDesktop()", context);
   assert.equal(vm.runInContext("stopped", context), true);
   assert.deepEqual(requests.filter((r) => r.url === "/api/quit").at(-1).body, {});
+  assert.ok(windowClosed, "after quitting the window closes itself where the browser allows it");
+  // The program is told when this page opens and closes, also when the browser keeps it for the Back button.
+  pageEvents.pagehide();
+  pageEvents.pageshow({ persisted: false });
+  pageEvents.pageshow({ persisted: true });
+  const id = session.get("ld-page");
+  assert.ok(id && id !== "before");
+  assert.deepEqual(beacons, [true, false, true].map((open) => ({ url: "/api/page", id, open })));
+  // Only a page the browser put to sleep is replaced: a duplicated tab has the same stored id as the one still open.
+  context.document.wasDiscarded = true;
+  vm.runInContext(script.match(/try \{ presence\(true[\s\S]*?presence\(true\); \}/)[0], context);
+  assert.equal(beacons.at(-1).replaces, id);
   console.log("Page smoke passed: five languages, onboarding, transport/error recovery, image limits, memory concurrency, focus stability, quit/busy/after-job and existing editing/pairing/diagnosis flows.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

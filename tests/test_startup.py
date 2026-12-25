@@ -43,7 +43,7 @@ class StartupTests(unittest.TestCase):
                     patch.object(studio, "Server", side_effect=OSError("occupied")), \
                     patch.object(studio.urllib.request, "ProxyHandler") as proxy, \
                     patch.object(studio.urllib.request, "build_opener") as opener, \
-                    patch.object(studio.webbrowser, "open") as browser:
+                    patch.object(studio, "open_page") as browser:
                 opener.return_value.open.return_value = self.response(data)
                 if expected:
                     self.assertEqual(studio.main(), 0)
@@ -56,7 +56,7 @@ class StartupTests(unittest.TestCase):
                     f"http://{studio.HOST}:{studio.PORT}/api/status", timeout=3)
                 self.assertEqual(browser.called, expected)
                 if expected:
-                    browser.assert_called_once_with(studio.URL)
+                    browser.assert_called_once_with()
 
     def test_resources_and_config_source_and_frozen(self):
         root = Path(paths.__file__).resolve().parent

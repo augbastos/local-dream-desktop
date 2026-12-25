@@ -1,6 +1,6 @@
 # Local Dream Desktop user guide
 
-Make images on your Android phone from a browser on your computer.
+Make images on your Android phone from your computer.
 Your phone runs the models; your computer saves the pictures and their settings.
 This is an unofficial companion, not affiliated with
 [Local Dream](https://github.com/xororz/local-dream).
@@ -79,15 +79,18 @@ step it is on (not yet tried on a real phone). Nothing is saved, unless the fini
 image had already arrived.
 
 The prompt, the negative prompt and the settings are still there after you reload or
-reopen the page. They stay in this browser. Pictures you added and painted masks are not
+reopen the page. They stay in the browser that shows the page. Pictures you added and painted masks are not
 restored.
 
 ## Quit
 
-Select **Quit Local Dream Desktop** in the page. If an image is running, choose
-**Quit after this image** to let it finish saving. Closing the browser tab does
-not stop the desktop server. For macOS / Linux source runs, **Ctrl+C** in the
-launcher's terminal also stops it.
+Close the window, or the browser tab. The program stops about 10 seconds later. An image
+that is being made is finished and saved first, and the program stops after it.
+
+**Quit Local Dream Desktop** in the page does the same at once. If an image is running,
+choose **Quit after this image** to let it finish saving. For macOS / Linux source runs,
+**Ctrl+C** in the launcher's terminal also stops it. A program started with `--no-browser`
+keeps running until you quit it.
 
 ## Where images are saved
 

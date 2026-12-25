@@ -358,9 +358,13 @@ reconnection and reconciles the job's current status without resending generatio
 The page offers **Quit Local Dream Desktop** only when `/api/status` advertises
 `capabilities.quit: true`. It posts to `/api/quit`; a busy response offers **Quit after this
 image** (`after_job: true`) or **Cancel**. An acknowledged quit stops page polling
-once the server stops; an idle quit shows the final close-tab message immediately.
+once the server stops; an idle quit closes the window, or shows a final message in a tab
+that the browser does not let the page close.
 
-Closing the tab leaves the server running.
+Each page tells `/api/page` when it opens and, on `pagehide`, when it closes. Once the last
+one has closed, the server waits 10 seconds, so that a reload or a new launch finds it,
+then for a running job, and stops. A browser that crashes sends nothing, and the server keeps
+running. So does one started with `--no-browser`.
 
 | Quit request | Response or effect |
 |---|---|
@@ -480,7 +484,7 @@ the configured output folder. Keep the whole extracted folder together.
 
 | Automation option | Effect |
 |---|---|
-| `LDPC_NO_BROWSER=1` / `--no-browser` | Suppress browser opening |
+| `LDPC_NO_BROWSER=1` / `--no-browser` | Do not open the page, and keep running when it is closed |
 | `LDPC_NO_DIALOG=1` | Suppress native startup error dialogs for automation |
 
 Startup errors include the log path; a windowed Windows launch uses a native

@@ -4,8 +4,10 @@ The phone is the server; this page sends requests and displays the results.
 """
 from __future__ import annotations
 
+import ctypes
 import json
 import http.client
+import os
 import re
 import socket
 import statistics
@@ -29,6 +31,7 @@ HOST, PORT = "127.0.0.1", server_port()
 URL = f"http://{HOST}:{PORT}/"
 BODY_CAP = 32 * 1024 * 1024
 CATALOG_REFRESH_INTERVAL = 60
+PAGE_GRACE = 10                                  # seconds for a reload or a new launch to open the page
 HTML = resource_dir() / "studio.html"
 lock, state_lock = threading.Lock(), threading.RLock()
 st = {"busy": None, "error": None, "diagnosis": None, "last": None, "last_poll": 0.0, "job": None,
@@ -424,6 +427,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.json({"quitting": True, "after_job": busy}, 202)
                     self.server.shutdown_when_idle()
                 return
+            if self.path == "/api/page":                     # sent as the page opens and closes
+                self.server.page(body["id"], body.get("open") is True, body.get("replaces"))
+                return self.json({})
             if self.path == "/api/cancel":
                 with state_lock:
                     cancel = st["cancel"] if st["job"] and st["job"]["id"] == body.get("id") else None
@@ -557,6 +563,7 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = False
+    quit_with_page = False                       # main() sets it when it opens the page itself
 
     def __init__(self, address, handler=Handler):
         if address[0] != HOST:
@@ -565,7 +572,34 @@ class Server(ThreadingHTTPServer):
         self.stop_event = threading.Event()
         self._shutdown_started = False
         self._quit_waiter_started = False
+        self._pages, self._page_closed = set(), 0.0
         super().__init__(address, handler)
+
+    def page(self, page_id, is_open, replaces=None):
+        """Track the open pages: when the last one closes, the program stops as well."""
+        with state_lock:
+            self._pages.discard(replaces)
+            if is_open:
+                self._pages.add(page_id)
+                return
+            self._pages.discard(page_id)
+            self._page_closed = time.time()
+            if self._pages or not self.quit_with_page:
+                return
+        threading.Thread(target=self._quit_without_pages, daemon=True).start()
+
+    def _quit_without_pages(self):
+        # A reload closes the page too, a new launch asks for the status before it opens one,
+        # and a running image is saved first.
+        while not self.stop_event.wait(0.25):
+            with state_lock:
+                if self._pages:
+                    return
+                if (time.time() - max(self._page_closed, st["last_poll"]) >= PAGE_GRACE
+                        and st["busy"] is None and not lock.locked()):
+                    self.quitting = True
+                    self.stop_event.set()
+                    self.shutdown_when_idle()
 
     def shutdown_when_idle(self):
         with state_lock:
@@ -598,6 +632,18 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+def open_page() -> None:
+    """Show the page in a window of its own, or in a browser tab where that is not possible."""
+    if sys.platform == "win32":
+        browser, size, executable = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024), 2
+        ctypes.windll.shlwapi.AssocQueryStringW(0, executable, "http", "open", browser, ctypes.byref(size))
+        own = Path(browser.value).stem.lower() in ("brave", "chrome", "msedge")
+        with suppress(OSError):                  # Windows comes with Edge, but it can be removed
+            os.startfile(browser.value if own else "msedge.exe", "open", f"--app={URL} --no-first-run")
+            return
+    webbrowser.open(URL)
+
+
 def main(open_browser=True, readiness_timeout=10) -> int:
     global _active_server
     try:
@@ -609,7 +655,7 @@ def main(open_browser=True, readiness_timeout=10) -> int:
             running = None
         if is_our_status(running):
             if open_browser:
-                webbrowser.open(URL)
+                open_page()
             return 0
         if isinstance(running, dict) and running.get("app") == APP_ID:
             raise StartupError(f"Another version of Local Dream Desktop is still running. Open {URL}, select "
@@ -635,7 +681,8 @@ def main(open_browser=True, readiness_timeout=10) -> int:
         watching = threading.Thread(target=watch, args=(srv.stop_event,), daemon=True)
         watching.start()
         if open_browser:
-            webbrowser.open(URL)
+            srv.quit_with_page = True
+            open_page()
         serving.join()
         return 0
     except KeyboardInterrupt:
