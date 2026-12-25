@@ -96,7 +96,9 @@ def check():
     port = port_status()
     checks.append({"name": "port", "ok": port != "unavailable",
                    "detail": {"free": f"Port {server_port()} free", "studio": f"Port {server_port()} already serves Local Dream Desktop",
-                              "unavailable": f"Port {server_port()} unavailable or occupied by another application. Log file: {output_dir() / 'studio.log'}"}[port]})
+                              "unavailable": f"Port {server_port()} unavailable or occupied by another application, or by another version of "
+                                             f"Local Dream Desktop: open http://127.0.0.1:{server_port()}/ and select Quit. "
+                                             f"Log file: {output_dir() / 'studio.log'}"}[port]})
     return {"ok": all(item["ok"] for item in checks), "checks": checks}
 
 

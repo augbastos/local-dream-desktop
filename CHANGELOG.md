@@ -3,10 +3,12 @@
 ## 0.2.0 — December 2026
 
 - **Cancel** stops the image being made and frees the page, even when the phone no
-  longer answers.
+  longer answers. If the phone has left the network, that can take some seconds.
 
 - Reloading or reopening the page keeps the prompt, the negative prompt and the
-  settings.
+  settings. With two tabs open, the last one changed is kept.
+
+- Starting this version while an older one still runs says so and how to quit it.
 
 - The page accepts large photos: it makes one above 6 MiB or 16 megapixels smaller
   before it is sent.

@@ -209,7 +209,9 @@ def registered_control(base: str) -> bool:
 
 def _read_registry() -> dict:
     try:
-        data = json.loads(inside_out(PHONES).read_text(encoding="utf-8"))
+        # Windows cannot replace the file while another thread has it open.
+        with _registry_mutex:
+            data = json.loads(inside_out(PHONES).read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("phones"), list):
             raise ValueError("invalid phone registry")
         return data

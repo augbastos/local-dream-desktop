@@ -212,6 +212,20 @@ class ConfigAndTransportTests(BackendCase):
         self.assertTrue(all(p["record_id"] and p["catalog_revision"] == 0 for p in migrated))
         self.assertEqual(list(self.out.glob(".ldpc-*")), [])
 
+    def test_registry_is_not_read_while_another_thread_replaces_it(self):
+        read = threading.Event()
+
+        def reader():
+            sdgen.registered_control("http://127.0.0.1:1")
+            read.set()
+
+        with sdgen._registry_mutex:
+            thread = threading.Thread(target=reader, daemon=True)
+            thread.start()
+            self.assertFalse(read.wait(0.2))
+        self.assertTrue(read.wait(5))
+        thread.join(5)
+
     def test_corrupt_registry_is_not_overwritten(self):
         sdgen.PHONES.write_text("broken", encoding="utf-8")
         self.code("bad_param", sdgen.phones)
