@@ -363,8 +363,9 @@ that the browser does not let the page close.
 
 Each page tells `/api/page` when it opens and, on `pagehide`, when it closes. Once the last
 one has closed, the server waits 10 seconds, so that a reload or a new launch finds it,
-then for a running job, and stops. A browser that crashes sends nothing, and the server keeps
-running. So does one started with `--no-browser`.
+then for a running job, and stops. A browser that crashes sends nothing, nor does a tab that
+is closed while the browser has it asleep, and the server keeps running until **Quit**. So
+does one started with `--no-browser`.
 
 | Quit request | Response or effect |
 |---|---|

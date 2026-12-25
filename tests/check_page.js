@@ -11,7 +11,7 @@ const elements = new Map(), timers = new Map(), intervals = new Map(), requests 
 let timerID = 0, paired = false, official = false, statusJob = null, focusedElement = null;
 let statusOffline = false, customStatus = null, quitBusy = false, memoryGate = null, fileReads = 0;
 let galleryItems = [], modelsFixture = [], jpegBytes = 1;
-const stored = new Map(), session = new Map([["ld-page", "before"]]), beacons = [], pageEvents = {};
+const stored = new Map(), session = new Map([["ld-page", "before"]]), beacons = [], pageEvents = {}, documentEvents = {};
 let windowClosed = false;
 const statusContract = process.argv.includes("--status-contract");
 if (statusContract) customStatus = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -104,7 +104,7 @@ const context = vm.createContext({ console, URLSearchParams, navigator: { langua
       if (!elements.has(id)) elements.set(id, ["maskcanvas", "maskbase"].includes(id) ? canvasElement() : element());
       return elements.get(id);
     },
-    querySelectorAll() { return []; }, addEventListener() {}, createElement: element },
+    querySelectorAll() { return []; }, addEventListener(name, fn) { documentEvents[name] = fn; }, createElement: element },
   window: { scrollTo() {}, close() { windowClosed = true; }, addEventListener(name, fn) { pageEvents[name] = fn; } },
   sessionStorage: { getItem: (key) => session.get(key) ?? null, setItem: (key, value) => session.set(key, value) },
   setTimeout(fn, delay) { const id = ++timerID; timers.set(id, { fn, delay }); return id; },
@@ -1003,7 +1003,17 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   pageEvents.pageshow({ persisted: true });
   const id = session.get("ld-page");
   assert.ok(id && id !== "before");
-  assert.deepEqual(beacons, [true, false, true].map((open) => ({ url: "/api/page", id, open })));
+  assert.deepEqual([beacons[0], ...beacons.slice(-2)], [true, false, true].map((open) => ({ url: "/api/page", id, open })));
+  // A program started again learns of this page when the page finds it, or is looked at again.
+  let told = beacons.length;
+  vm.runInContext("stopped = false; backendLost = true;", context);
+  await vm.runInContext("pollStatus()", context);
+  assert.deepEqual(beacons.slice(told), [{ url: "/api/page", id, open: true }]);
+  await vm.runInContext("pollStatus()", context);
+  documentEvents.visibilitychange();
+  vm.runInContext("stopped = true;", context);
+  documentEvents.visibilitychange();
+  assert.equal(beacons.length, told + 2, "a page whose program was quit does not keep the next one running");
   // Only a page the browser put to sleep is replaced: a duplicated tab has the same stored id as the one still open.
   context.document.wasDiscarded = true;
   vm.runInContext(script.match(/try \{ presence\(true[\s\S]*?presence\(true\); \}/)[0], context);

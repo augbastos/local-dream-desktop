@@ -278,7 +278,7 @@ def watch(stop_event=None) -> None:
                 log("watch: refresh failed")
             except OSError:
                 pass
-        delay = 4 if time.time() - st["last_poll"] < 30 else 30
+        delay = 4 if time.monotonic() - st["last_poll"] < 30 else 30
         if stop_event is None:
             time.sleep(delay)
         else:
@@ -367,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(payload)
             if self.path == "/api/status":
                 with state_lock:
-                    st["last_poll"] = time.time()
+                    st["last_poll"] = time.monotonic()
                     job = st["job"]
                     payload = {"app": APP_ID, "version": __version__,
                                "capabilities": {"quit": True}, "quitting": self.server.quitting,
@@ -583,7 +583,7 @@ class Server(ThreadingHTTPServer):
                 self._pages.add(page_id)
                 return
             self._pages.discard(page_id)
-            self._page_closed = time.time()
+            self._page_closed = time.monotonic()
             if self._pages or not self.quit_with_page:
                 return
         threading.Thread(target=self._quit_without_pages, daemon=True).start()
@@ -595,7 +595,7 @@ class Server(ThreadingHTTPServer):
             with state_lock:
                 if self._pages:
                     return
-                if (time.time() - max(self._page_closed, st["last_poll"]) >= PAGE_GRACE
+                if (time.monotonic() - max(self._page_closed, st["last_poll"]) >= PAGE_GRACE
                         and st["busy"] is None and not lock.locked()):
                     self.quitting = True
                     self.stop_event.set()
@@ -646,21 +646,27 @@ def open_page() -> None:
 
 def main(open_browser=True, readiness_timeout=10) -> int:
     global _active_server
-    try:
-        srv = Server((HOST, PORT))
-    except OSError as error:
+    give_up = time.monotonic() + 5
+    while True:
         try:
-            running = status_at(PORT, timeout=3)
-        except (OSError, ValueError, http.client.HTTPException):
-            running = None
-        if is_our_status(running):
-            if open_browser:
-                open_page()
-            return 0
-        if isinstance(running, dict) and running.get("app") == APP_ID:
-            raise StartupError(f"Another version of Local Dream Desktop is still running. Open {URL}, select "
-                               "Quit Local Dream Desktop, then start this version again.") from error
-        raise StartupError(f"Cannot listen on port {PORT}. Another program may be using it. Close it and try again.") from error
+            srv = Server((HOST, PORT))
+            break
+        except OSError as error:
+            try:
+                running = status_at(PORT, timeout=3)
+            except (OSError, ValueError, http.client.HTTPException):
+                running = {"quitting": True}     # no answer: it may be the last instant of a program that stops
+            if isinstance(running, dict) and running.get("quitting") and time.monotonic() < give_up:
+                time.sleep(0.2)
+                continue
+            if is_our_status(running):
+                if open_browser:
+                    open_page()
+                return 0
+            if isinstance(running, dict) and running.get("app") == APP_ID:
+                raise StartupError(f"Another version of Local Dream Desktop is still running. Open {URL}, select "
+                                   "Quit Local Dream Desktop, then start this version again.") from error
+            raise StartupError(f"Cannot listen on port {PORT}. Another program may be using it. Close it and try again.") from error
     _active_server = srv
     serving = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
     watching = None

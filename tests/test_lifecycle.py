@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -25,7 +26,7 @@ class LifecycleTests(unittest.TestCase):
         self.thread.start()
         self.addCleanup(self.close)
         self.server.quit_with_page = True
-        grace = patch.object(studio, "PAGE_GRACE", 0.3)
+        grace = patch.object(studio, "PAGE_GRACE", 0.5)
         grace.start()
         self.addCleanup(grace.stop)
 
@@ -140,7 +141,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/page", body, {"Sec-Fetch-Site": "same-origin"})[0], 200)
 
     def stays(self):
-        self.thread.join(0.8)
+        self.thread.join(1)
         return self.thread.is_alive()
 
     def stops(self):
@@ -152,8 +153,10 @@ class LifecycleTests(unittest.TestCase):
         self.page("two", True)
         self.page("one", False)
         self.assertTrue(self.stays())
+        closed = time.monotonic()
         self.page("two", False)
         self.assertTrue(self.stops())
+        self.assertGreaterEqual(time.monotonic() - closed, studio.PAGE_GRACE)
 
     def test_reload_keeps_the_program(self):
         for order in ((("old", False), ("new", True)), (("newer", True), ("new", False))):
@@ -200,9 +203,9 @@ class LifecycleTests(unittest.TestCase):
 
     def test_malformed_or_foreign_notice_changes_nothing(self):
         self.page("one", True)
-        for body, headers, code in (({}, {}, 400), ({"id": []}, {}, 400),
-                                    ({"id": "one", "open": False}, {"Origin": "http://example.invalid"}, 403)):
-            self.assertEqual(self.request("POST", "/api/page", body, headers)[0], code)
+        for body in ({}, {"id": []}):
+            self.assertEqual(self.request("POST", "/api/page", body)[0], 400)
+        self.assertEqual(self.request("POST", "/api/page", headers={"Origin": "http://example.invalid"})[0], 403)
         self.assertTrue(self.stays())
 
 
@@ -220,7 +223,9 @@ class OpenPageTests(unittest.TestCase):
         return start.call_args.args, tab.call_args
 
     def test_own_window_in_the_default_browser_or_edge(self):
-        for default, used in ((r"C:\Apps\Brave.exe", r"C:\Apps\Brave.exe"), (r"C:\Apps\firefox.exe", "msedge.exe"), ("", "msedge.exe")):
+        for name in ("Brave", "chrome", "msedge", "firefox", ""):
+            default = rf"C:\My Apps\{name}.exe" if name else ""
+            used = default if name in ("Brave", "chrome", "msedge") else "msedge.exe"
             start, tab = self.open_with(default)
             self.assertEqual(start, (used, "open", f"--app={studio.URL} --no-first-run"))
             self.assertIsNone(tab)
@@ -259,6 +264,31 @@ class ReadinessTests(unittest.TestCase):
                 patch.object(studio, "open_page", side_effect=browser):
             self.assertEqual(studio.main(), 0)
         self.assertIsNone(studio._active_server)
+
+    def test_launch_waits_for_a_program_that_is_stopping(self):
+        real_server, real_status, started = studio.Server, studio.status_at, []
+        answers = [{"app": studio.APP_ID, "quitting": True}, OSError("closed")]
+
+        def server(address):
+            if answers:
+                raise OSError("still taken")
+            started.append(real_server((address[0], 0)))
+            studio.PORT = started[0].server_port
+            return started[0]
+
+        def status(port, timeout):
+            answer = answers.pop(0) if answers else real_status(port, timeout)
+            if isinstance(answer, OSError):
+                raise answer
+            return answer
+
+        with patch.object(studio, "PORT", 0), patch.object(studio, "Server", side_effect=server), \
+                patch.object(studio, "watch", side_effect=lambda _: started[0].begin_shutdown()), \
+                patch.object(studio, "log"), patch.object(studio, "open_page") as browser, \
+                patch.object(studio, "status_at", side_effect=status):
+            self.assertEqual(studio.main(open_browser=False), 0)
+        browser.assert_not_called()
+        self.assertFalse(started[0].quit_with_page, "without a page of its own it keeps running")
 
     def test_readiness_timeout_never_opens_browser(self):
         real_server = studio.Server
