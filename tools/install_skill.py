@@ -15,8 +15,8 @@ def render_skill(root):
     root = Path(root).resolve()
     executable = next((root / name for name in ("ldd.exe", "ldd") if (root / name).is_file()), None)
     if executable is not None:
-        # Quoted executable paths require the call operator in PowerShell.
-        command = ('& ' if os.name == "nt" else '') + '"{}" --cli'.format(executable.as_posix())
+        # No call operator: "&" breaks Git Bash. SKILL.md tells PowerShell to add it.
+        command = '"{}" --cli'.format(executable.as_posix())
     elif (root / "sdgen.py").is_file():
         command = 'python "{}/sdgen.py"'.format(root.as_posix())
     else:

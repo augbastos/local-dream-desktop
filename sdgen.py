@@ -334,6 +334,31 @@ class _ControlRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _connect_watched(conn, connect, watch) -> None:
+    """Connect on another thread, so that Cancel does not wait out the connect timeout."""
+    failed, abandoned = [], threading.Event()
+
+    def attempt():
+        try:
+            connect()
+        except Exception as e:
+            failed.append(e)
+        if abandoned.is_set():
+            conn.close()
+
+    thread = threading.Thread(target=attempt, daemon=True)
+    thread.start()
+    try:
+        while thread.is_alive():
+            thread.join(0.1)
+            watch(None)
+    except PhoneError:
+        abandoned.set()          # urllib closes what is already open; attempt() closes what opens later
+        raise
+    if failed:
+        raise failed[0]
+
+
 class _WatchedHTTP(urllib.request.HTTPHandler):
     """Call `watch` before each connection and with its socket after, so that another thread can stop the work."""
     def __init__(self, watch):
@@ -347,7 +372,10 @@ class _WatchedHTTP(urllib.request.HTTPHandler):
 
             def connect_and_report():
                 self.watch(None)
-                connect()
+                if self.watch is _noop:
+                    connect()
+                else:
+                    _connect_watched(conn, connect, self.watch)
                 self.watch(conn.sock)
             conn.connect = connect_and_report
             return conn
@@ -366,7 +394,10 @@ class Api:
         headers = {"Content-Type": "application/json"}
         if base == self.ctl_base and self.trusted:
             if self._desktop_token is None:
-                identity = desktop_link(create=False)
+                try:
+                    identity = desktop_link(create=False)
+                except OSError:                      # not the phone: _json would report it as one
+                    raise PhoneError("save_failed", "could not write to the output folder") from None
                 self._desktop_token = identity["token"] if identity else None
             if self._desktop_token is not None:
                 headers["X-Desktop-Token"] = self._desktop_token
@@ -521,7 +552,7 @@ def _adb_raw(*args: str, timeout=15) -> str:
     try:
         r = subprocess.run([*command, *args], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", creationflags=NOWIN, timeout=timeout)
-    except FileNotFoundError:
+    except OSError:                                  # missing, blocked or not a program
         raise PhoneError("no_adb") from None
     except subprocess.TimeoutExpired:
         raise PhoneError("timeout", "adb timed out") from None
@@ -715,18 +746,23 @@ def add_usb(serial: str) -> dict:
 def connect_usb(*, include_ignored=False) -> list[str]:
     if os.environ.get("LDPC_NO_ADB") == "1":
         return []
-    done = []
+    done, failed = [], []
     ignored = set(_read_registry().get("ignored_serials", []))
     for serial, state in _devices().items():
         if _is_usb(serial) and state == "device":
-            if not include_ignored and _serialno(serial) in ignored:
-                continue
-            p = _adopt(serial, "usb", allow_ignored=include_ignored)
-            if p is None:
-                continue
-            if p["transport"] == "usb":
-                endpoints(p)
-            done.append(p["id"])
+            try:
+                if not include_ignored and _serialno(serial) in ignored:
+                    continue
+                p = _adopt(serial, "usb", allow_ignored=include_ignored)
+                if p is None:
+                    continue
+                if p["transport"] == "usb":
+                    endpoints(p)
+                done.append(p["id"])
+            except PhoneError as e:                  # one faulty device must not block the others
+                failed.append(e)
+    if failed and not done:
+        raise failed[0]
     return done
 
 
@@ -1359,7 +1395,8 @@ def set_transport(pid: str, transport: str) -> dict:
         return _update(pid, transport=transport)
 
 
-def phone_status() -> dict:
+def phone_status(new_usb: set[str] | None = None) -> dict:
+    """State of each phone. `new_usb` receives the serials behind `usb_new`, which must stay out of the reply."""
     try:
         adb_path()
         adb_available = True
@@ -1413,7 +1450,10 @@ def phone_status() -> dict:
                             or (not _is_usb(s) and s.rsplit(":", 1)[0] == p.get("host")))
                             for s, state in devs.items()))})
     known = {p.get("serialno") for p in records} | set(registry.get("ignored_serials", []))
-    return {"phones": out, "usb_new": any(hw and hw not in known for hw in authorized.values()),
+    new = {s for s, hw in authorized.items() if hw and hw not in known}
+    if new_usb is not None:
+        new_usb.update(new)
+    return {"phones": out, "usb_new": bool(new),
             "adb_available": adb_available,
             "usb_waiting": any(_is_usb(s) and t == "unauthorized" for s, t in devs.items())}
 

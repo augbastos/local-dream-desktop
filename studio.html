@@ -770,7 +770,8 @@ document.addEventListener("click", (e) => {
 let catalog = [], sel = null;               // sel = { phone, model }
 const FALLBACK = { size: "512x512", aspect_ratio: "1:1", steps: 20, cfg: 7, scheduler: "dpm", strength: 0.7, seed: "" };
 let opts = { ...FALLBACK, key: "" };
-const save = () => store.set("ld-opts", JSON.stringify({ opts, prompt: $("prompt").value, neg: $("neg").value }));
+let awayKey = null;   // saved phone/model that another phone stands in for: nothing is stored until the user changes something
+const save = () => { awayKey = null; store.set("ld-opts", JSON.stringify({ opts, prompt: $("prompt").value, neg: $("neg").value })); };
 function restoreSettings() {
   let saved; try { saved = JSON.parse(store.get("ld-opts")); } catch {}
   if (!saved?.opts) return;
@@ -791,12 +792,18 @@ const modelDefaults = () => {
 async function loadModels() {
   try { const r = await fetch("/api/models"); if (!r.ok) return; catalog = await r.json(); } catch { return; }
   const oldKey = sel?.model ? `${sel.phone.id}/${sel.model.id}` : "";
-  const key = opts.key || "", flat = catalog.flatMap((p) => (p.models || []).map((m) => ({ phone: p, model: m })));
-  sel = flat.find((x) => `${x.phone.id}/${x.model.id}` === key) || null;
+  const flat = catalog.flatMap((p) => (p.models || []).map((m) => ({ phone: p, model: m })));
+  const find = (k) => flat.find((x) => `${x.phone.id}/${x.model.id}` === k);
+  if (awayKey && available(find(awayKey)?.phone)) {
+    if (opts.key !== awayKey) { restoreSettings(); sync(); }   // only if another phone replaced them: another tab may have stored its own
+    awayKey = null;
+  }
+  const key = opts.key || "";
+  sel = find(key) || null;
   // A phone that drops off the network stays selected and comes back with the same settings and mask.
-  if (!sel || (!oldKey && !available(sel.phone))) pickPhone(devices()[0]);
+  if (!sel || (!oldKey && !available(sel.phone))) { if (sel) awayKey ||= key; pickPhone(devices()[0]); }
   const newKey = sel?.model ? `${sel.phone.id}/${sel.model.id}` : "";
-  if (newKey && newKey !== opts.key) { modelChanged(); return; }
+  if (newKey && newKey !== opts.key) { modelChanged(!!awayKey); return; }
   if (newKey !== oldKey) refreshMemory();
   renderDevices(); renderModels(); renderSizes(); renderEstimate();
 }
@@ -848,13 +855,13 @@ function renderModels() {
   $("mdesc").textContent = sel?.model ? sel.model.description || "" : sel ? t("no_models") : "";
 }
 $("model").onchange = () => { sel = { phone: sel.phone, model: sel.phone.models.find((m) => m.id === $("model").value) }; modelChanged(); };
-function modelChanged() {
+function modelChanged(standingIn) {
   refreshMemory();
   if (!sel?.model) { opts.key = ""; renderDevices(); renderModels(); renderSizes(); save(); renderEstimate(); return; }
-  store.set("ld-model-" + sel.phone.id, sel.model.id);
+  if (!standingIn) store.set("ld-model-" + sel.phone.id, sel.model.id);
   const d = modelDefaults(); opts = { ...opts, ...d, key: `${sel.phone.id}/${sel.model.id}` };
   fillPrompt(d.prompt); $("neg").value = d.neg;
-  renderDevices(); renderModels(); renderSizes(); sync(); save(); renderEstimate();
+  renderDevices(); renderModels(); renderSizes(); sync(); if (!standingIn) save(); renderEstimate();
 }
 let samplePrompt = null;   // the model's sample prompt last put in the box, so it can be swapped for the next one
 function fillPrompt(sample) {
@@ -996,6 +1003,7 @@ function renderReferences() {
   $("referencelist").innerHTML = references.map((ref, i) => `<li class="ref"><img src="${esc(ref.data)}" alt="${esc(t("edit_image", i + 1))}"><span class="grow">${esc(t("edit_image", i + 1))}</span><button type="button" class="txtbtn" data-remove-reference="${i}" aria-label="${esc(t("remove") + ' · ' + t("edit_image", i + 1))}">${esc(t("remove"))}</button></li>`).join("");
 }
 $("refmode").onchange = () => {
+  if (awayKey) save();
   editMode = $("refmode").value === "references" && capabilities().reference_edit === true ? "references" : "image";
   resetMask(); disarm(); renderReferences(); renderMask(); renderMemory();
 };
@@ -1059,6 +1067,7 @@ async function addReferences(files) {
 $("referencefiles").onchange = () => addReferences($("referencefiles").files);
 let refSerial = 0, refLoading = false;
 async function setRef(file, name) {
+  if (awayKey) save();
   const serial = ++refSerial;
   refLoading = true; renderDevices();        // Generate waits: a big photo takes a moment
   try {
@@ -1161,7 +1170,7 @@ function maskPoint(event) {
   return { x: Math.max(0, Math.min(canvas.width, (event.clientX - rect.left) * canvas.width / rect.width)),
            y: Math.max(0, Math.min(canvas.height, (event.clientY - rect.top) * canvas.height / rect.height)) };
 }
-$("paintmask").onclick = () => { maskEnabled = !maskEnabled; renderMask(); };
+$("paintmask").onclick = () => { if (awayKey) save(); maskEnabled = !maskEnabled; renderMask(); };
 $("brushsize").oninput = () => { $("brushsizev").textContent = `${$("brushsize").value} px`; };
 $("maskbrush").onclick = () => { maskErase = false; renderMask(); };
 $("maskeraser").onclick = () => { maskErase = true; renderMask(); };
@@ -1519,6 +1528,7 @@ $("f").onsubmit = async (ev) => {
 
 async function submitGeneration(body) {
   if (waiting || requestPending || backendLost || quitting || stopped) return;
+  if (awayKey) save();
   lastRequest = { ...body };
   requestPending = true; actionSerial++; renderDevices();
   try {
@@ -1573,12 +1583,13 @@ async function pollStatus() {
       const failedPhone = job?.phone_id;
       waiting = false; $("go").disabled = false; job = null; renderStatus();
       const msg = s.error && errorMessage(s.error);
+      if (waitingFor !== "generating") await loadModels();   // one phone may fail while another answers
       if (s.error?.code === "cancelled") { if (view.kind !== "image") view = { kind: "empty" }; }
       else if (s.error && connectionView) view = { ...connectionView, err: msg };
       else if (s.error && s.diagnosis) view = { kind: "error", msg, diagnosis: s.diagnosis, phone_id: failedPhone || lastRequest?.phone_id };
       else if (s.error && !anyPhone()) view = { kind: "connect", err: msg };
       else if (s.error) view = { kind: "error", msg };
-      else if (waitingFor !== "generating") { if (view.kind !== "image") view = { kind: "empty" }; await loadModels(); }
+      else if (waitingFor !== "generating") { if (view.kind !== "image") view = { kind: "empty" }; }
       else if (s.last) { view = { kind: "image", item: s.last }; loadGallery(); }
       else view = { kind: "empty" };
       connectionView = null; waitingFor = null; renderStage(); refreshMemory();

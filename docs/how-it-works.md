@@ -282,7 +282,8 @@ It probes existing USB endpoints without listing forwards, creating them or writ
 
 The background watcher polls every 4 seconds while a page has polled in the last
 30 seconds, otherwise every 30 seconds. A newly authorized USB phone triggers a
-separate connect operation to adopt it, prepare its forwards and cache models.
+separate connect operation to adopt it, prepare its forwards and cache models. One that
+cannot be added is tried again after a minute, or when another phone is plugged in.
 
 Removing a USB phone stores its hardware serial in `phones.json`'s
 `ignored_serials` list. Automatic adoption skips these serials, including when

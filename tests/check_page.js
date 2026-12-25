@@ -875,6 +875,118 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   elements.get("seed").value = "77"; elements.get("seed").oninput(); reload();
   assert.equal(elements.get("adv").open, true); // a remembered seed repeats the same picture: show it
   for (const broken of ["{", "null", '{"size":"64x64"}']) { stored.set("ld-opts", broken); reload(); assert.equal(elements.get("prompt").value, "page default"); }
+  // With two phones, a saved phone that is off at reload is only stood in for: nothing is stored until the user changes something.
+  const phoneOf = (id, state) => ({ ...droppedPhone(state), id, name: id,
+    models: [1, 2].map((n) => ({ ...droppedPhone(state).models[0], id: `${id}${n}`, defaults: { width: 512, height: 512, steps: 4, negative_prompt: `neg ${id}${n}` } })) });
+  const fleet = (states) => {
+    modelsFixture = Object.entries(states).map(([id, state]) => phoneOf(id, state));
+    customStatus = { now: Date.now() / 1000, quit: true, busy: null, phones: { phones: modelsFixture } };
+  };
+  const poll = async (states) => { fleet(states); await vm.runInContext("pollStatus()", context); };
+  const openPage = async (states) => {
+    fleet(states);
+    for (const id of ["prompt", "neg"]) elements.get(id).value = "";
+    vm.runInContext('phones = { phones: [] }; catalog = []; sel = null; awayKey = null; samplePrompt = null; opts = { ...FALLBACK, key: "" }; waiting = requestPending = false; refData = null; view = { kind: "empty" }; restoreSettings(); sync();', context);
+    await vm.runInContext("loadModels()", context);
+    await vm.runInContext("pollStatus()", context);
+  };
+  const shown = () => [vm.runInContext("opts.key", context), ...["neg", "seed", "steps", "prompt"].map((id) => String(elements.get(id).value))];
+  const storage = () => JSON.stringify([...stored].filter(([key]) => key !== "ld-lang").sort());
+  const onA = ["a/a2", "my negative", "77", "13", "my prompt"];
+  const saveOnA = async () => {
+    stored.clear();
+    await openPage({ a: "ready", b: "ready" });
+    elements.get("model").value = "a2"; elements.get("model").onchange();
+    for (const [id, value] of [["neg", "my negative"], ["seed", "77"], ["steps", "13"], ["prompt", "my prompt"]]) { elements.get(id).value = value; elements.get(id).oninput(); }
+    assert.deepEqual(shown(), onA);
+    return storage();
+  };
+  let kept = await saveOnA();
+  await openPage({ a: "unreachable", b: "ready" });
+  assert.deepEqual(shown(), ["b/b1", "neg b1", "", "4", "my prompt"]);
+  assert.equal(storage(), kept, "standing in for a phone that is off must not store anything");
+  // Later reads of the list (a job ends, Refresh, phones appear or drop) store nothing either.
+  await vm.runInContext("loadModels()", context);
+  await elements.get("modelrefresh").onclick();
+  // A connect job that ends with an error may still have read a new list from another phone.
+  const listed = modelsFixture;
+  modelsFixture = modelsFixture.map((p) => p.id === "b" ? { ...p, models: [...p.models, { ...p.models[0], id: "b-new" }] } : p);
+  customStatus = { ...customStatus, busy: null, error: { code: "timeout" } };
+  await vm.runInContext("pollStatus()", context);
+  assert.ok(vm.runInContext('catalog.find((p) => p.id === "b").models.some((m) => m.id === "b-new")', context), "a failed refresh must still show the models it read");
+  customStatus = { ...customStatus, error: null };
+  modelsFixture = listed;
+  await vm.runInContext("loadModels()", context);
+  await poll({ a: "timeout", b: "unreachable" });
+  await poll({ a: "timeout", b: "ready" });
+  modelsFixture = modelsFixture.filter((p) => p.id !== "b").concat(phoneOf("c", "ready"));
+  await vm.runInContext("loadModels()", context);
+  assert.equal(vm.runInContext("sel.phone.id", context), "c");
+  assert.equal(storage(), kept);
+  await openPage({ a: "ready", b: "ready" });
+  assert.deepEqual(shown(), onA); // reopened with that phone back
+  // Without a reload the page goes back to it, also when no phone was ready at first.
+  for (const atLoad of ["ready", "unreachable"]) {
+    await openPage({ a: "unreachable", b: atLoad });
+    await poll({ a: "unreachable", b: "ready" });
+    assert.equal(vm.runInContext("sel.phone.id", context), "b");
+    await poll({ a: "ready", b: "ready" });
+    assert.deepEqual(shown(), onA, `back without a reload, the other phone ${atLoad} at load`);
+    assert.equal(elements.get("device").value, "a");
+    assert.equal(storage(), kept);
+  }
+  // The phone standing in leaves the list and returns: the saved phone is still the one waited for.
+  await openPage({ a: "unreachable", b: "ready" });
+  await poll({ a: "unreachable" });
+  await poll({ a: "unreachable", b: "unreachable", c: "ready" });
+  await poll({ a: "ready", c: "ready" });
+  assert.deepEqual(shown(), onA);
+  assert.equal(storage(), kept);
+  // With no phone standing in, nothing on screen was replaced: another tab's stored text is not copied over this one.
+  await saveOnA();
+  await openPage({ a: "unreachable" });
+  elements.get("prompt").value = "tab one"; elements.get("prompt").oninput();
+  await poll({ a: "no_host_mode" });
+  stored.set("ld-opts", stored.get("ld-opts").replace("tab one", "tab two"));
+  await poll({ a: "ready" });
+  assert.deepEqual(shown(), [...onA.slice(0, 4), "tab one"]);
+  // Once the user changes something on the phone standing in, the page stays there and stores it.
+  const changes = {
+    typing: () => { elements.get("prompt").value = "new prompt"; elements.get("prompt").oninput(); },
+    "negative prompt": () => { elements.get("neg").value = "other negative"; elements.get("neg").oninput(); },
+    "a control": () => { elements.get("steps").value = "9"; elements.get("steps").oninput(); },
+    "a model": () => { elements.get("model").value = "b2"; elements.get("model").onchange(); },
+    "the phone": () => { elements.get("device").value = "b"; elements.get("device").onchange(); },
+    generating: () => elements.get("f").onsubmit({ preventDefault() {} }),
+    "a picture": () => vm.runInContext('setRef({ type: "image/png", size: 1, data: "data:image/png;base64,x" }, "x.png")', context),
+    "the image mode": () => elements.get("refmode").onchange(),
+    "the mask": () => elements.get("paintmask").onclick(),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    kept = await saveOnA();
+    await openPage({ a: "unreachable", b: "ready" });
+    await change();
+    vm.runInContext("waiting = false;", context);
+    const onB = shown();
+    assert.equal(JSON.parse(stored.get("ld-opts")).opts.key, onB[0], `${name} stores the phone in use`);
+    await poll({ a: "ready", b: "ready" });
+    assert.deepEqual(shown(), onB, `${name} keeps the phone in use`);
+  }
+  // From that change on, a removed phone is replaced and stored as usual.
+  await saveOnA();
+  await openPage({ a: "unreachable", b: "ready" });
+  changes["a control"]();
+  await poll({ a: "unreachable", c: "ready" });
+  assert.equal(JSON.parse(stored.get("ld-opts")).opts.key, "c/c1");
+  // A saved phone removed from the list, and a first visit, store the phone in use at once.
+  await saveOnA();
+  await openPage({ b: "ready" });
+  assert.equal(JSON.parse(stored.get("ld-opts")).opts.key, "b/b1");
+  assert.equal(JSON.parse(stored.get("ld-opts")).prompt, "my prompt");
+  stored.clear();
+  await openPage({ a: "ready", b: "ready" });
+  assert.equal(JSON.parse(stored.get("ld-opts")).opts.key, "a/a1");
+  assert.equal(stored.get("ld-model-a"), "a1");
   // Idle quit also terminates polling immediately after an acknowledged response.
   statusOffline = false; quitBusy = false;
   vm.runInContext('stopped = quitting = waiting = false;', context);

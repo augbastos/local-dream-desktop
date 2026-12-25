@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Cancel** frees the page at once, also while the phone is still being reached.
+
+- **Refresh** beside Model updates every phone that answers. Another phone or the USB
+  connection with a problem kept the old list on screen.
+
+- One faulty USB device no longer stops other phones from being added.
+
+- With two phones, opening the page while the last one used is off no longer replaces
+  its negative prompt, seed and settings with the defaults of the other. If it comes
+  back before you change anything, the page returns to it.
+
+- A full disk, or a folder that cannot be written to, is reported as a problem saving on
+  this computer, not as a problem with the phone or the settings.
+
+- The command in the installed assistant skill also works in Git Bash on Windows.
+
 ## 0.2.0 — December 2026
 
 - **Cancel** stops the image being made and frees the page, even when the phone no

@@ -2,7 +2,6 @@
 import argparse
 from contextlib import redirect_stdout
 import io
-import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -47,8 +46,11 @@ class InstallSkillTests(unittest.TestCase):
                 path.touch()
                 try:
                     content = install_skill.render_skill(self.root)
-                    prefix = "& " if os.name == "nt" else ""
-                    self.assert_commands(content, f'{prefix}"{path.as_posix()}" --cli')
+                    command = f'"{path.as_posix()}" --cli'
+                    self.assert_commands(content, command)
+                    # No "&": it is a syntax error in Git Bash. PowerShell is told right under the command.
+                    self.assertIn(f"CLI: `{command}`\n**PowerShell needs `&` before a quoted executable**", content)
+                    self.assertNotIn(f"& {command}", content)
                     self.assertNotIn(f'python "{self.root.as_posix()}/sdgen.py"', content)
                     self.assertNotIn(f'"{ROOT.as_posix()}/sdgen.py"', content)
                     self.assertNotIn(f'"{ROOT.as_posix()}/{executable}"', content)

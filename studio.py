@@ -35,6 +35,8 @@ st = {"busy": None, "error": None, "diagnosis": None, "last": None, "last_poll":
       "cancel": None, "phones": {"phones": [], "usb_waiting": False, "usb_new": False}}
 _job_id = 0
 _catalog_refresh_after: dict[str, float] = {}
+_usb_tried: set[str] = set()
+_usb_retry_after = 0.0
 _active_server = None
 
 
@@ -112,11 +114,16 @@ def run(label: str, fn, estimate: float | None = None, phone_id=None, request=No
                 request["phone_started"] = sdgen.phone_job_clock(sdgen.get_phone(phone_id))
             fn()
         except Exception as e:                                # the browser must hear about failures
-            error = e if isinstance(e, sdgen.PhoneError) else sdgen.PhoneError("stream_broken", "operation failed")
+            if isinstance(e, sdgen.PhoneError):
+                error = e
+            elif isinstance(e, OSError):                      # network errors arrive here as PhoneError
+                error = sdgen.PhoneError("save_failed", "could not write to the output folder")
+            else:
+                error = sdgen.PhoneError("stream_broken", "operation failed")
             diagnosis = None
             if cancel is not None and cancel.requested:
                 error = sdgen.PhoneError("cancelled")
-            elif request is not None:
+            elif request is not None and error.code != "save_failed":   # nothing to ask the phone
                 try:
                     diagnosis = sdgen.diagnose_failure(sdgen.get_phone(phone_id), {**request, "started": started}, error)
                 except Exception:
@@ -196,13 +203,18 @@ def estimate(model_name: str | None, w: int, h: int, steps: int) -> float | None
 
 
 def refresh_phones() -> None:
+    global _usb_tried, _usb_retry_after
     if _active_server is not None and _active_server.quitting:
         return
-    st["phones"] = sdgen.phone_status()
+    new_usb: set[str] = set()
+    st["phones"] = sdgen.phone_status(new_usb)
     if _active_server is not None and _active_server.quitting:
         return
-    if st["phones"]["usb_new"] and not st["busy"]:
-        run("connecting", reconnect)
+    # A device that cannot be added stays "new": try it again once a minute, but any other one at once.
+    _usb_tried &= new_usb          # an unplugged device is forgotten, so plugging it in again counts as new
+    if new_usb and not st["busy"] and (new_usb - _usb_tried or time.monotonic() >= _usb_retry_after) \
+            and run("connecting", reconnect):
+        _usb_tried, _usb_retry_after = new_usb, time.monotonic() + CATALOG_REFRESH_INTERVAL
     ready = {p["id"] for p in st["phones"]["phones"] if p["state"] == "ready"}
     for p in sdgen.phones():
         if _active_server is not None and _active_server.quitting:
@@ -236,11 +248,22 @@ def refresh_phones() -> None:
 
 def reconnect(*, include_ignored=False) -> None:
     stage("connect")
-    sdgen.connect_usb(include_ignored=include_ignored)
+    failed, usb_failed, read = [], False, 0
+    try:
+        sdgen.connect_usb(include_ignored=include_ignored)
+    except sdgen.PhoneError as e:
+        failed, usb_failed = [e], True
     for p in sdgen.phones():
-        if sdgen.host_up(p, 1.5):
-            sdgen.list_models(p)
+        try:
+            if sdgen.host_up(p, 1.5):
+                sdgen.list_models(p)
+                read += 1
+        except sdgen.PhoneError as e:
+            failed.append(e)
     st["phones"] = sdgen.phone_status()
+    # include_ignored means the user asked to find a USB phone, so a USB failure is an answer.
+    if failed and (not read or include_ignored and usb_failed):
+        raise failed[0]
 
 
 def watch(stop_event=None) -> None:
@@ -385,6 +408,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(n) or b"{}")
             except (ValueError, UnicodeError):
                 raise sdgen.PhoneError("bad_param", "invalid JSON") from None
+            except OSError:                                  # the browser's connection, not the disk
+                raise sdgen.PhoneError("bad_param", "incomplete request body") from None
             if not isinstance(body, dict):
                 raise sdgen.PhoneError("bad_param", "JSON object required")
             if self.path == "/api/quit":
@@ -523,8 +548,10 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"started": True, "job_id": job_id}, 202)
         except sdgen.PhoneError as e:
             self.error(e, 409 if e.code == "busy" else 400)
-        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError):
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             self.error(sdgen.PhoneError("bad_param", "invalid request"), 400)
+        except OSError:                                      # network errors arrive here as PhoneError
+            self.error(sdgen.PhoneError("save_failed", "could not write to the output folder"), 400)
 
 
 class Server(ThreadingHTTPServer):
