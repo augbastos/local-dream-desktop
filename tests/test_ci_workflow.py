@@ -86,7 +86,7 @@ class WorkflowTests(unittest.TestCase):
                                 'test': {'result': 'success'}, 'owner-approval': {'result': approval}})
             commands.append(f"EVENT_NAME='pull_request' NEEDS_JSON='{needs}' gate >/dev/null 2>&1")
             commands.append(f'[ "$?" -eq {0 if expected else 1} ] || exit 99')
-        result = subprocess.run([BASH, '-c', '\n'.join(commands)], cwd=ROOT,
+        result = subprocess.run([BASH], input='\n'.join(commands), cwd=ROOT,
                                 capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
         self.assertEqual(result.returncode, 0, result.stderr)
 
