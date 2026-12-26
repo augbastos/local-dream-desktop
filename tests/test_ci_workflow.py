@@ -29,9 +29,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
         jobs = dict(re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)',
                                workflow.split('jobs:\n', 1)[1], re.M | re.S))
-        self.assertEqual(set(jobs), {'safety', 'test', 'ci-passed'})
+        self.assertEqual(set(jobs), {'safety', 'test', 'owner-approval', 'ci-passed'})
         self.assertEqual(re.findall(r'^    name: (.+)$', workflow, re.M),
-                         ['Safety', 'Test (${{ matrix.platform }}, Python ${{ matrix.python }})', 'CI passed'])
+                         ['Safety', 'Test (${{ matrix.platform }}, Python ${{ matrix.python }})', 'Owner approval',
+                          'CI passed'])
         for job in jobs.values():
             self.assertIn('timeout-minutes:', job)
         for line in workflow.splitlines():
@@ -48,8 +49,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('fetch-depth: 0', safety)
         self.assertIn('bash base-policy/.github/scripts/safety.sh', safety)
         self.assertIn('bash bootstrap-policy/.github/scripts/safety.sh', safety)
-        self.assertIn('needs: [safety, test]', jobs['ci-passed'])
+        self.assertIn('needs: [safety, test, owner-approval]', jobs['ci-passed'])
         self.assertIn('if: always()', jobs['ci-passed'])
+        self.assertIn("\n    needs: [safety, test]\n    if: needs.safety.outputs.needs_owner == 'true'\n", jobs['owner-approval'])
+        self.assertIn('\n    environment:\n      name: owner-approval\n', jobs['owner-approval'])
         self.assertNotIn('pull_request_target', workflow)
         test = jobs['test']
         self.assertIn('os: [ubuntu-latest, windows-latest]', test)
@@ -77,7 +80,13 @@ class WorkflowTests(unittest.TestCase):
                 needs = json.dumps({'safety': {'result': safety}, 'test': {'result': tests}})
                 commands.append(f"EVENT_NAME='{event}' NEEDS_JSON='{needs}' gate >/dev/null 2>&1")
                 commands.append(f'[ "$?" -eq {0 if expected else 1} ] || exit 99')
-        result = subprocess.run([BASH, '-c', '\n'.join(commands)], cwd=ROOT,
+        for needs_owner, approval in itertools.product(('true', 'false'), ('success', 'failure', 'skipped', 'cancelled')):
+            expected = approval == 'success' or (approval == 'skipped' and needs_owner == 'false')
+            needs = json.dumps({'safety': {'result': 'success', 'outputs': {'needs_owner': needs_owner}},
+                                'test': {'result': 'success'}, 'owner-approval': {'result': approval}})
+            commands.append(f"EVENT_NAME='pull_request' NEEDS_JSON='{needs}' gate >/dev/null 2>&1")
+            commands.append(f'[ "$?" -eq {0 if expected else 1} ] || exit 99')
+        result = subprocess.run([BASH], input='\n'.join(commands), cwd=ROOT,
                                 capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -101,10 +110,17 @@ class SafetyTests(unittest.TestCase):
                 'gitleaks': ('printf "%s\\n" "$*" > "$SCAN_ARGS"\n'
                              '[ -e .gitleaksignore ] || [ -e .gitleaks.toml ] && echo present >> "$SCAN_ARGS"\n'
                              'exit "${SCAN_STATUS:-0}"\n'),
-                'git': 'printf "%s\\n" "${HEAD_SHA_FAKE:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"\n',
+                'git': '''
+                    case "$1" in
+                      merge-base) printf '%s\\n' "$2"; exit ;;
+                      show) [ "${2%%:*}" = "$BASE" ] && echo '  owner-approval:' || printf '%s\\n' "$PR_CI"; exit ;;
+                    esac
+                    printf '%s\\n' "${HEAD_SHA_FAKE:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"
+                ''',
                 'gh': '''
                     case "$*" in
                       *'/pulls/'*) printf '%s\\n' "$CHANGED_FILES" ;;
+                      *'/environments/owner-approval'*) printf '%s\\n' "$ENV_RULES" ;;
                       *'/contents/.github?ref='*)
                         [ "${API_STATUS:-0}" -eq 0 ] || exit "$API_STATUS"
                         printf '%s\\n' "$BASE_ENTRIES" ;;
@@ -124,7 +140,8 @@ class SafetyTests(unittest.TestCase):
                        REPO='test/repo', PR='123', BASE='a' * 40, COMMITS='3',
                        FAKE_GITLEAKS=(fake / 'gitleaks').as_posix(),
                        SCAN_ARGS=(root / 'scan-args').as_posix(), CHANGED_FILES='docs/test.md',
-                       BASE_ENTRIES='scripts\nworkflows', BASE_RULES='')
+                       BASE_ENTRIES='scripts\nworkflows', BASE_RULES='', ENV_RULES='required_reviewers',
+                       PR_CI='  owner-approval:', GITHUB_OUTPUT=(root / 'output').as_posix())
             env.update(changes)
             # Resolve inside Bash so Windows drive colons never split the mock PATH.
             command = 'export PATH="$(cd "$FAKE_BIN" && pwd):$PATH"; exec bash .github/scripts/safety.sh'
@@ -132,7 +149,8 @@ class SafetyTests(unittest.TestCase):
                                     env=env, capture_output=True, text=True, timeout=15,
                                     creationflags=NO_WINDOW)
             args = (root / 'scan-args').read_text() if (root / 'scan-args').exists() else ''
-            return result.returncode, result.stdout + result.stderr, args
+            answer = (root / 'output').read_text() if (root / 'output').exists() else ''
+            return result.returncode, result.stdout + result.stderr + answer, args
 
     def test_scan_pins_and_commit_range(self):
         script = (ROOT / '.github/scripts/safety.sh').read_text()
@@ -155,8 +173,9 @@ class SafetyTests(unittest.TestCase):
         self.assertNotIn('present', args)
         for path in ('.gitleaksignore', 'sub/.gitleaks.toml', '.gitattributes'):
             code, output, _ = self.run_policy(CHANGED_FILES=path)
-            self.assertEqual(code, 1, output)
+            self.assertEqual(code, 0, output)
             self.assertIn('changes what the secret scan sees', output)
+            self.assertIn('needs_owner=true', output)
 
     def test_invalid_commit_ids_fail_closed(self):
         for changes in (dict(BASE='main'), dict(HEAD_SHA_FAKE='HEAD')):
@@ -168,14 +187,20 @@ class SafetyTests(unittest.TestCase):
         for path in ('.github/scripts/safety.sh', '.github/safety-critical.txt',
                      '.github/workflows/ci.yml'):
             code, output, _ = self.run_policy(CHANGED_FILES=path)
-            self.assertEqual(code, 1, output)
+            self.assertEqual(code, 0, output)
             self.assertIn('needs owner:', output)
+            self.assertIn('needs_owner=true', output)
+            # Red, not waiting: a leaked secret, no reviewer to wait for, or a ci.yml that dropped the wait.
+            for changes in (dict(SCAN_STATUS='1'), dict(ENV_RULES=''), dict(PR_CI='jobs:')):
+                code, output, _ = self.run_policy(CHANGED_FILES=path, **changes)
+                self.assertEqual(code, 1, output)
 
     def test_base_rules_apply_to_all_pages_and_rename_sources(self):
         code, output, _ = self.run_policy(
             CHANGED_FILES='docs/new.md\ntests/critical.py', BASE_ENTRIES='safety-critical.txt',
             BASE_RULES='# comment\n\n^tests/critical\\.py$ :: critical effect')
-        self.assertEqual(code, 1, output)
+        self.assertEqual(code, 0, output)
+        self.assertIn('needs_owner=true', output)
         self.assertIn('tests/critical.py (critical effect)', output)
         script = (ROOT / '.github/scripts/safety.sh').read_text()
         self.assertIn('gh api --paginate', script)
