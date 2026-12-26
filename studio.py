@@ -577,13 +577,16 @@ def main(open_browser=True, readiness_timeout=10) -> int:
         srv = Server((HOST, PORT))
     except OSError as error:
         try:
-            ours = is_our_status(status_at(PORT, timeout=3))
+            running = status_at(PORT, timeout=3)
         except (OSError, ValueError, http.client.HTTPException):
-            ours = False
-        if ours:
+            running = None
+        if is_our_status(running):
             if open_browser:
                 webbrowser.open(URL)
             return 0
+        if isinstance(running, dict) and running.get("app") == APP_ID:
+            raise StartupError(f"Another version of Local Dream Desktop is still running. Open {URL}, select "
+                               "Quit Local Dream Desktop, then start this version again.") from error
         raise StartupError(f"Cannot listen on port {PORT}. Another program may be using it. Close it and try again.") from error
     _active_server = srv
     serving = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)

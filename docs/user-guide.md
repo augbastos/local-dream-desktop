@@ -14,10 +14,9 @@ installation is needed. Keep the extracted files together.
 SmartScreen may warn because the app is unsigned. If you trust the download,
 choose **More info → Run anyway**.
 
-**Linux:** a portable `tar.gz` is built and smoke-tested in CI (start, page, quit,
-CLI), but not yet tried with a real phone; [running from source](#run-from-source)
-works too. Extract the whole folder, keep its files together and use the included
-shell launcher.
+**Linux:** [run from source](#run-from-source); no download is published. CI builds and
+smoke-tests a portable package (start, page, quit, CLI), but it has not been tried with a
+real phone.
 
 **macOS:** run from source; no tested package. The package described in
 [Release packaging](../packaging/README.md) is an **UNTESTED, unsigned candidate**:
@@ -119,7 +118,7 @@ resource folder. Restart the desktop app after changing this file.
 | “The model failed to load” | Check the model in the phone app or choose another model. |
 | Low memory / “Local Dream closed” | Close other phone apps, try a smaller supported size or fewer references, then reopen host mode and retry. A lost connection alone does not prove low memory. |
 | “Connection lost” in the page | Start Local Dream Desktop again and reopen its page. Check the current job before retrying; generation is not automatically resent. |
-| “Port 47865 is unavailable” | Another application may be using the port. Close that application or an old desktop instance, then launch again; check `studio.log` in the output folder if startup still fails. |
+| “Port 47865 is unavailable” or “Another version of Local Dream Desktop is still running” | An older Local Dream Desktop keeps running after its tab is closed: open `http://127.0.0.1:47865/`, select **Quit Local Dream Desktop**, then launch again. Otherwise close the application that uses the port; check `studio.log` in the output folder if startup still fails. |
 
 ## Compatibility
 

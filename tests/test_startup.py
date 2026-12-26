@@ -35,8 +35,10 @@ class StartupTests(unittest.TestCase):
 
     def test_relaunch_opens_only_a_recognized_studio(self):
         legacy = {k: v for k, v in self.payload().items() if k not in ("app", "version")}
-        for data, expected in ((self.payload(), True), ({"unrelated": True}, False),
-                               (legacy, False), ({**self.payload(), "version": "other"}, False)):
+        port, version = "port 47865", "Another version .* select Quit Local Dream Desktop"
+        for data, expected, message in ((self.payload(), True, ""), ({"unrelated": True}, False, port),
+                                        (legacy, False, port),
+                                        ({**self.payload(), "version": "other"}, False, version)):
             with self.subTest(recognized=expected), \
                     patch.object(studio, "Server", side_effect=OSError("occupied")), \
                     patch.object(studio.urllib.request, "ProxyHandler") as proxy, \
@@ -46,7 +48,7 @@ class StartupTests(unittest.TestCase):
                 if expected:
                     self.assertEqual(studio.main(), 0)
                 else:
-                    with self.assertRaisesRegex(studio.StartupError, "port 47865"):
+                    with self.assertRaisesRegex(studio.StartupError, message):
                         studio.main()
                 proxy.assert_called_once_with({})
                 opener.assert_called_once_with(proxy.return_value)
