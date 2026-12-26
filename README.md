@@ -105,7 +105,8 @@ and 3.13. The required checks are `Safety` and `CI passed`. On pull requests,
 `Safety` scans for secrets and checks critical paths using the base revision's
 policy. `CI passed` requires every test combination to pass and permits a skipped
 `Safety` check only outside pull requests. A change to the checks themselves waits
-in `Owner approval` for the maintainer's approval.
+in `Owner approval` for the maintainer's approval; that job is skipped for any
+other change.
 
 ## Layout
 
