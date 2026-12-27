@@ -609,6 +609,22 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.ok(elements.get("nearby").innerHTML.includes(copy.en.c_allow));
   await press({ phone: "cable" });
   assert.deepEqual(requests.filter((r) => r.url === "/api/host_mode").at(-1).body, { phone_id: "cable" });
+  // A phone last used by cable is offered on Wi-Fi once it is unplugged, not while it is ready.
+  nearbyItems = [{ host: "192.0.2.61", name: "Cable" }];
+  for (const [state, offered] of [["usb_unplugged", true], ["ready", false]]) {
+    context.testState = state;
+    vm.runInContext('waiting = requestPending = false; phones = { phones: [{ id: "cable", name: "Cable", transport: "usb", host: "192.0.2.61", state: testState }] }; view = { kind: "connect" }; renderStage();', context);
+    await tick();
+    assert.equal(elements.get("nearby").innerHTML.includes('data-host="192.0.2.61"'), offered);
+  }
+  // A cable connection started in the background keeps a typed address if it fails, and the panel still closes by itself.
+  vm.runInContext('phones = { phones: [] }; view = { kind: "connect", auto: true, host: "192.0.2.62" }; renderStage();', context);
+  customStatus = { now: Date.now() / 1000, busy: "connecting", phones: { phones: [] } };
+  await vm.runInContext("pollStatus()", context);
+  Object.assign(customStatus, { busy: null, error: { code: "timeout" } });
+  await vm.runInContext("pollStatus()", context);
+  assert.equal(vm.runInContext('[view.kind, view.auto, view.host].join()', context), "connect,true,192.0.2.62");
+  customStatus = null;
   // Leaving the panel stops the search.
   vm.runInContext('waiting = requestPending = false; phones = { phones: [], adb_available: false }; view = { kind: "empty" }; renderStage();', context);
   const beforeLeft = requests.length;

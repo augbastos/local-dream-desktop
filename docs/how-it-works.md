@@ -267,8 +267,8 @@ are removed when a phone is removed. USB never falls back to LAN or enables Wi-F
 The connection panel lists the phones it can connect with one click. Typing an IP address
 and wireless debugging pairing are under **Phone not showing up?**.
 
-While the panel is open, the page calls POST `/api/nearby`: after 3 seconds, then one
-second later each time, up to every 30 seconds. It answers with `host` and `name` for:
+While the panel is open, the page calls POST `/api/nearby`: at once, 3 seconds after the
+answer, then one second later each time, up to every 30 seconds. It answers with `host` and `name` for:
 
 - hosts that answer as Local Dream on port 8808. The official app does not announce its
   host mode, so each other address in this computer's private networks (10/8, 172.16/12,

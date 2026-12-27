@@ -51,6 +51,9 @@ is enough: this computer reconnects by itself.
 If the phone does not show up, open **Phone not showing up?** and type the IP shown on
 the phone. Some networks (guest Wi-Fi, some VPNs) do not let devices see each other.
 
+If the network gave the phone a new address, it shows up as a new phone: connect it and
+remove the old entry.
+
 A phone already connected to this computer by wireless debugging shows up even with host
 mode off: **Connect** opens host mode for you, if the phone is unlocked.
 

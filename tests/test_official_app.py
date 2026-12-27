@@ -15,7 +15,7 @@ from PIL import Image
 import sdgen
 import studio
 from tests import test_backend
-from tests.fakeld import result
+from tests.fakeld import FakeLD, result
 
 
 class OfficialAppTests(test_backend.BackendCase):
@@ -161,6 +161,23 @@ class OfficialAppTests(test_backend.BackendCase):
             sdgen.remove_phone(sdgen.get_phone()["id"])
             fake.__exit__()
             self.assertEqual(sdgen.nearby(), [])             # nothing listens there
+
+    def test_nearby_offers_a_cable_phone_again_after_it_is_unplugged(self):
+        self.fake()
+        self.record(transport="usb", host="127.0.0.1", serialno="example-hardware")
+        with patch.object(sdgen, "_lan_hosts", return_value=["127.0.0.1"]):
+            self.assertEqual([p["host"] for p in sdgen.nearby()], ["127.0.0.1"])
+            sdgen.connect_lan("127.0.0.1")
+            self.assertEqual(sdgen.nearby(), [])
+        self.assertEqual([(p["transport"], p["host"]) for p in sdgen.phones()], [("lan", "127.0.0.1")])   # same record
+
+    def test_nearby_does_not_follow_a_redirect(self):
+        fake, other = self.fake(), FakeLD()
+        with other:
+            fake.control_redirect = other.bases[0] + "/info"
+            with patch.object(sdgen, "_lan_hosts", return_value=["127.0.0.1"]):
+                self.assertEqual(sdgen.nearby(), [])
+        self.assertEqual(other.requests, [])
 
     def test_nearby_asks_only_private_networks(self):
         with patch.object(sdgen.socket, "gethostbyname_ex", return_value=("", [], [

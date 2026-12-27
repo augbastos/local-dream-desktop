@@ -785,6 +785,7 @@ def connect_usb(*, include_ignored=False) -> list[str]:
 
 # --- phones nearby -------------------------------------------------------------------------------
 # The official app does not announce itself, but its host mode always listens on CONTROL_PORT.
+_nearby_lock = threading.Lock()
 PRIVATE_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
 
@@ -839,11 +840,17 @@ def _wireless() -> dict[str, str]:
 
 def nearby() -> list[dict]:
     """Phones that can be added with one click. Finds only; adding one stays the user's decision."""
-    known = {p.get("host") for p in phones()}
+    with _nearby_lock:                               # two searches at once could pass the open-file limit
+        return _nearby()
+
+
+def _nearby() -> list[dict]:
+    known = {p.get("host") for p in phones() if p["transport"] == "lan"}   # a cable phone may be unplugged
     out = []
     for host in _listening([h for h in _lan_hosts() if h not in known]):
         with suppress(PhoneError):
-            info = Api(_host_url(host, CONTROL_PORT), _host_url(host, GEN_PORT), trusted=False).info(timeout=1.5)
+            info = Api(_host_url(host, CONTROL_PORT), _host_url(host, GEN_PORT), trusted=False,
+                       challenge=secrets.token_hex(16)).info(timeout=1.5)     # a challenge also refuses redirects
             if info.get("app") == "localdream":
                 out.append({"host": host, "name": str(info.get("device") or "Android")[:60]})
     seen = known | {p["host"] for p in out}

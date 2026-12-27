@@ -1352,7 +1352,7 @@ function renderNearby() {
   const row = (name, data) => `<p><span>${esc(name)}</span><button type="button" class="btn small" ${data}>${t("c_add")}</button></p>`;
   const note = (key) => `<p class="note">${esc(t(key))}</p>`;
   const rows = phones.phones.filter((p) => p.has_adb && hostModeOff(p)).map((p) => row(p.name, `data-phone="${esc(p.id)}"`))
-    .concat(nearby.filter((n) => !phones.phones.some((p) => p.host === n.host)).map((n) => row(n.name, `data-host="${esc(n.host)}"`)));
+    .concat(nearby.filter((n) => !phones.phones.some((p) => p.host === n.host && (p.transport !== "usb" || available(p)))).map((n) => row(n.name, `data-host="${esc(n.host)}"`)));
   if (phones.usb_waiting === true) rows.push(note("c_allow"));
   const markup = rows.join("") || note("c_look");
   if (box._markup !== markup) { box.innerHTML = markup; box._markup = markup; }
@@ -1621,7 +1621,7 @@ async function pollStatus() {
       if (s.error?.code === "cancelled") { if (view.kind !== "image") view = { kind: "empty" }; }
       else if (s.error && connectionView) view = { ...connectionView, err: msg };
       else if (s.error && s.diagnosis) view = { kind: "error", msg, diagnosis: s.diagnosis, phone_id: failedPhone || lastRequest?.phone_id };
-      else if (s.error && !anyPhone()) view = { kind: "connect", err: msg };
+      else if (s.error && !anyPhone()) view = { kind: "connect", err: msg, auto: true };
       else if (s.error) view = { kind: "error", msg };
       else if (waitingFor !== "generating") { if (view.kind !== "image") view = { kind: "empty" }; }
       else if (s.last) { view = { kind: "image", item: s.last }; loadGallery(); }
@@ -1630,6 +1630,7 @@ async function pollStatus() {
     }
   } else if (s.busy) {                // started by the background (USB cable)
     waiting = true; waitingFor = s.busy; job = s.job; factsLine = "";
+    connectionView = view.kind === "connect" ? { ...view } : null;
     if (view.kind !== "image") view = { kind: "progress" };
     renderStage();
   } else if (!anyPhone() && view.kind === "empty") { view = { kind: "connect", auto: true }; renderStage(); }
