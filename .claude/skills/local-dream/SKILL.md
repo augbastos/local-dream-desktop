@@ -11,12 +11,14 @@ folder and CLI command below, for either source or an extracted portable package
 
 Installation: `{{LDPC_DIR}}`
 CLI: `{{LDPC_CLI}}`
+**PowerShell needs `&` before a quoted executable**: if the CLI command starts with
+a quote, put `&` and a space in front of every command below. Other shells run it as written.
 
 If the placeholders were not replaced, resolve the installation root containing
 this `.claude` folder. Use its `ldd.exe --cli` (or `ldd --cli` on Linux/macOS) when
 present; otherwise use `python sdgen.py` from that root with Python 3.11+
 (`python3` where appropriate). Replace the command placeholder before running
-examples. Quote paths with spaces; PowerShell needs `&` before a quoted executable.
+examples. Quote paths with spaces.
 Packaged CLI commands do not need Python. Never use an unrelated developer checkout.
 
 When device or model information is needed, run:

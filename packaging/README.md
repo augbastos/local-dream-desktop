@@ -74,7 +74,7 @@ opening waits for `/api/status` to report the exact app identity and version.
 
 | Option or environment variable | Effect |
 |---|---|
-| `--no-browser` or `LDPC_NO_BROWSER=1` | Skips browser opening for automation |
+| `--no-browser` or `LDPC_NO_BROWSER=1` | Does not open the page, and keeps running when it is closed; for automation |
 | `LDPC_PORT` | Packaged smoke selects an isolated loopback port; normal launches keep port 47865 |
 | `LDPC_NO_DIALOG=1` | Suppresses error dialogs in headless automation; errors still go to the log and stderr when available |
 | `LDPC_NO_ADB=1` | Packaged smoke disables adb discovery, commands and USB adoption/forwarding even when an authorized phone is attached; this developer/automation switch also supports Wi-Fi-only use, with LAN generation still available |

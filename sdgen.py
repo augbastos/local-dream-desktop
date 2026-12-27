@@ -21,6 +21,7 @@ import math
 import os
 import re
 import secrets
+import selectors
 import shutil
 import socket
 import struct
@@ -334,6 +335,31 @@ class _ControlRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _connect_watched(conn, connect, watch) -> None:
+    """Connect on another thread, so that Cancel does not wait out the connect timeout."""
+    failed, abandoned = [], threading.Event()
+
+    def attempt():
+        try:
+            connect()
+        except Exception as e:
+            failed.append(e)
+        if abandoned.is_set():
+            conn.close()
+
+    thread = threading.Thread(target=attempt, daemon=True)
+    thread.start()
+    try:
+        while thread.is_alive():
+            thread.join(0.1)
+            watch(None)
+    except PhoneError:
+        abandoned.set()          # urllib closes what is already open; attempt() closes what opens later
+        raise
+    if failed:
+        raise failed[0]
+
+
 class _WatchedHTTP(urllib.request.HTTPHandler):
     """Call `watch` before each connection and with its socket after, so that another thread can stop the work."""
     def __init__(self, watch):
@@ -347,7 +373,10 @@ class _WatchedHTTP(urllib.request.HTTPHandler):
 
             def connect_and_report():
                 self.watch(None)
-                connect()
+                if self.watch is _noop:
+                    connect()
+                else:
+                    _connect_watched(conn, connect, self.watch)
                 self.watch(conn.sock)
             conn.connect = connect_and_report
             return conn
@@ -366,7 +395,10 @@ class Api:
         headers = {"Content-Type": "application/json"}
         if base == self.ctl_base and self.trusted:
             if self._desktop_token is None:
-                identity = desktop_link(create=False)
+                try:
+                    identity = desktop_link(create=False)
+                except OSError:                      # not the phone: _json would report it as one
+                    raise PhoneError("save_failed", "could not write to the output folder") from None
                 self._desktop_token = identity["token"] if identity else None
             if self._desktop_token is not None:
                 headers["X-Desktop-Token"] = self._desktop_token
@@ -521,7 +553,7 @@ def _adb_raw(*args: str, timeout=15) -> str:
     try:
         r = subprocess.run([*command, *args], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", creationflags=NOWIN, timeout=timeout)
-    except FileNotFoundError:
+    except OSError:                                  # missing, blocked or not a program
         raise PhoneError("no_adb") from None
     except subprocess.TimeoutExpired:
         raise PhoneError("timeout", "adb timed out") from None
@@ -656,6 +688,22 @@ def add_lan(host: str, name: str | None = None) -> dict:
     return _remember_lan(host, name or info.get("device"), CONTROL_PORT)
 
 
+def connect_lan(host: str, name: str | None = None) -> dict:
+    """Add the phone at this address. If adb already reaches it, start its host mode first when needed."""
+    try:
+        return add_lan(host, name)
+    except PhoneError as e:
+        serial = None
+        if e.code in ("connection_refused", "timeout", "unreachable"):
+            with suppress(PhoneError):               # without adb the first failure is the answer
+                serial = next((s for s, ip in _wireless().items() if ip == host), None)
+        if serial is None:
+            raise
+    phone = _adopt(serial, "lan", host=host, switch=True)
+    open_host_mode(phone)
+    return phone
+
+
 def _remember_lan(host: str, name: str | None, port: int) -> dict:
     with _registry() as data:
         lst = data["phones"]
@@ -715,19 +763,103 @@ def add_usb(serial: str) -> dict:
 def connect_usb(*, include_ignored=False) -> list[str]:
     if os.environ.get("LDPC_NO_ADB") == "1":
         return []
-    done = []
+    done, failed = [], []
     ignored = set(_read_registry().get("ignored_serials", []))
     for serial, state in _devices().items():
         if _is_usb(serial) and state == "device":
-            if not include_ignored and _serialno(serial) in ignored:
-                continue
-            p = _adopt(serial, "usb", allow_ignored=include_ignored)
-            if p is None:
-                continue
-            if p["transport"] == "usb":
-                endpoints(p)
-            done.append(p["id"])
+            try:
+                if not include_ignored and _serialno(serial) in ignored:
+                    continue
+                p = _adopt(serial, "usb", allow_ignored=include_ignored)
+                if p is None:
+                    continue
+                if p["transport"] == "usb":
+                    endpoints(p)
+                done.append(p["id"])
+            except PhoneError as e:                  # one faulty device must not block the others
+                failed.append(e)
+    if failed and not done:
+        raise failed[0]
     return done
+
+
+# --- phones nearby -------------------------------------------------------------------------------
+# The official app does not announce itself, but its host mode always listens on CONTROL_PORT.
+_nearby_lock = threading.Lock()
+PRIVATE_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+
+
+def _lan_hosts() -> list[str]:
+    """Every other address on this computer's private networks."""
+    own = set()
+    with suppress(OSError):
+        own.update(socket.gethostbyname_ex(socket.gethostname())[2])
+    with suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.0.2.1", 9))                  # sends nothing; tells which address leads out
+        own.add(s.getsockname()[0])
+    # shortcut: takes every network as a /24, read the real mask if phones on larger networks are missed
+    nets = {ipaddress.ip_network(f"{ip}/24", strict=False) for ip in own
+            if any(ipaddress.ip_address(ip) in net for net in PRIVATE_NETS)}
+    return [str(ip) for net in sorted(nets) for ip in net.hosts() if str(ip) not in own]
+
+
+def _listening(hosts: list[str], timeout=0.8) -> list[str]:
+    """Which of these addresses accept a connection on the host-mode port, asking 128 at a time."""
+    found = []
+    for start in range(0, len(hosts), 128):          # macOS allows 256 open files, Windows selects 512
+        end = time.monotonic() + timeout
+        with selectors.DefaultSelector() as waiting:
+            try:
+                for host in hosts[start:start + 128]:
+                    s = socket.socket()
+                    waiting.register(s, selectors.EVENT_WRITE, host)
+                    s.setblocking(False)
+                    s.connect_ex((host, CONTROL_PORT))
+                while waiting.get_map() and (left := end - time.monotonic()) > 0:
+                    for key, _ in waiting.select(left):
+                        if key.fileobj.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
+                            found.append(key.data)
+                        waiting.unregister(key.fileobj)
+                        key.fileobj.close()
+            finally:
+                for key in list(waiting.get_map().values()):
+                    key.fileobj.close()
+    return found
+
+
+def _wireless() -> dict[str, str]:
+    """Phones with Local Dream that adb already reaches without a cable: serial -> Wi-Fi address."""
+    out = {}
+    for serial, state in _devices(timeout=5).items():
+        if state == "device" and not _is_usb(serial):
+            with suppress(PhoneError):
+                if "package:" in _adb_raw("-s", serial, "shell", "pm", "path", PKG) and (ip := _wifi_ip(serial)):
+                    out[serial] = ip
+    return out
+
+
+def nearby() -> list[dict]:
+    """Phones that can be added with one click. Finds only; adding one stays the user's decision."""
+    with _nearby_lock:                               # two searches at once could pass the open-file limit
+        return _nearby()
+
+
+def _nearby() -> list[dict]:
+    known = {p.get("host") for p in phones() if p["transport"] == "lan"}   # a cable phone may be unplugged
+    out = []
+    for host in _listening([h for h in _lan_hosts() if h not in known]):
+        with suppress(PhoneError):
+            info = Api(_host_url(host, CONTROL_PORT), _host_url(host, GEN_PORT), trusted=False,
+                       challenge=secrets.token_hex(16)).info(timeout=1.5)     # a challenge also refuses redirects
+            if info.get("app") == "localdream":
+                out.append({"host": host, "name": str(info.get("device") or "Android")[:60]})
+    seen = known | {p["host"] for p in out}
+    with suppress(PhoneError):                       # a stuck adb must not hide the phones on Wi-Fi
+        for serial, host in _wireless().items():
+            if host not in seen:
+                out.append({"host": host, "name": _prop(serial, "ro.product.marketname")
+                            or _prop(serial, "ro.product.model") or "Android"})
+    return out
 
 
 MDNS_SERVICE = "_localdream._tcp.local"
@@ -1359,7 +1491,8 @@ def set_transport(pid: str, transport: str) -> dict:
         return _update(pid, transport=transport)
 
 
-def phone_status() -> dict:
+def phone_status(new_usb: set[str] | None = None) -> dict:
+    """State of each phone. `new_usb` receives the serials behind `usb_new`, which must stay out of the reply."""
     try:
         adb_path()
         adb_available = True
@@ -1413,7 +1546,10 @@ def phone_status() -> dict:
                             or (not _is_usb(s) and s.rsplit(":", 1)[0] == p.get("host")))
                             for s, state in devs.items()))})
     known = {p.get("serialno") for p in records} | set(registry.get("ignored_serials", []))
-    return {"phones": out, "usb_new": any(hw and hw not in known for hw in authorized.values()),
+    new = {s for s, hw in authorized.items() if hw and hw not in known}
+    if new_usb is not None:
+        new_usb.update(new)
+    return {"phones": out, "usb_new": bool(new),
             "adb_available": adb_available,
             "usb_waiting": any(_is_usb(s) and t == "unauthorized" for s, t in devs.items())}
 

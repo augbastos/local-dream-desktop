@@ -4,8 +4,10 @@ The phone is the server; this page sends requests and displays the results.
 """
 from __future__ import annotations
 
+import ctypes
 import json
 import http.client
+import os
 import re
 import socket
 import statistics
@@ -29,12 +31,15 @@ HOST, PORT = "127.0.0.1", server_port()
 URL = f"http://{HOST}:{PORT}/"
 BODY_CAP = 32 * 1024 * 1024
 CATALOG_REFRESH_INTERVAL = 60
+PAGE_GRACE = 10                                  # seconds for a reload or a new launch to open the page
 HTML = resource_dir() / "studio.html"
 lock, state_lock = threading.Lock(), threading.RLock()
 st = {"busy": None, "error": None, "diagnosis": None, "last": None, "last_poll": 0.0, "job": None,
       "cancel": None, "phones": {"phones": [], "usb_waiting": False, "usb_new": False}}
 _job_id = 0
 _catalog_refresh_after: dict[str, float] = {}
+_usb_tried: set[str] = set()
+_usb_retry_after = 0.0
 _active_server = None
 
 
@@ -112,11 +117,16 @@ def run(label: str, fn, estimate: float | None = None, phone_id=None, request=No
                 request["phone_started"] = sdgen.phone_job_clock(sdgen.get_phone(phone_id))
             fn()
         except Exception as e:                                # the browser must hear about failures
-            error = e if isinstance(e, sdgen.PhoneError) else sdgen.PhoneError("stream_broken", "operation failed")
+            if isinstance(e, sdgen.PhoneError):
+                error = e
+            elif isinstance(e, OSError):                      # network errors arrive here as PhoneError
+                error = sdgen.PhoneError("save_failed", "could not write to the output folder")
+            else:
+                error = sdgen.PhoneError("stream_broken", "operation failed")
             diagnosis = None
             if cancel is not None and cancel.requested:
                 error = sdgen.PhoneError("cancelled")
-            elif request is not None:
+            elif request is not None and error.code != "save_failed":   # nothing to ask the phone
                 try:
                     diagnosis = sdgen.diagnose_failure(sdgen.get_phone(phone_id), {**request, "started": started}, error)
                 except Exception:
@@ -196,13 +206,18 @@ def estimate(model_name: str | None, w: int, h: int, steps: int) -> float | None
 
 
 def refresh_phones() -> None:
+    global _usb_tried, _usb_retry_after
     if _active_server is not None and _active_server.quitting:
         return
-    st["phones"] = sdgen.phone_status()
+    new_usb: set[str] = set()
+    st["phones"] = sdgen.phone_status(new_usb)
     if _active_server is not None and _active_server.quitting:
         return
-    if st["phones"]["usb_new"] and not st["busy"]:
-        run("connecting", reconnect)
+    # A device that cannot be added stays "new": try it again once a minute, but any other one at once.
+    _usb_tried &= new_usb          # an unplugged device is forgotten, so plugging it in again counts as new
+    if new_usb and not st["busy"] and (new_usb - _usb_tried or time.monotonic() >= _usb_retry_after) \
+            and run("connecting", reconnect):
+        _usb_tried, _usb_retry_after = new_usb, time.monotonic() + CATALOG_REFRESH_INTERVAL
     ready = {p["id"] for p in st["phones"]["phones"] if p["state"] == "ready"}
     for p in sdgen.phones():
         if _active_server is not None and _active_server.quitting:
@@ -236,11 +251,22 @@ def refresh_phones() -> None:
 
 def reconnect(*, include_ignored=False) -> None:
     stage("connect")
-    sdgen.connect_usb(include_ignored=include_ignored)
+    failed, usb_failed, read = [], False, 0
+    try:
+        sdgen.connect_usb(include_ignored=include_ignored)
+    except sdgen.PhoneError as e:
+        failed, usb_failed = [e], True
     for p in sdgen.phones():
-        if sdgen.host_up(p, 1.5):
-            sdgen.list_models(p)
+        try:
+            if sdgen.host_up(p, 1.5):
+                sdgen.list_models(p)
+                read += 1
+        except sdgen.PhoneError as e:
+            failed.append(e)
     st["phones"] = sdgen.phone_status()
+    # include_ignored means the user asked to find a USB phone, so a USB failure is an answer.
+    if failed and (not read or include_ignored and usb_failed):
+        raise failed[0]
 
 
 def watch(stop_event=None) -> None:
@@ -252,7 +278,7 @@ def watch(stop_event=None) -> None:
                 log("watch: refresh failed")
             except OSError:
                 pass
-        delay = 4 if time.time() - st["last_poll"] < 30 else 30
+        delay = 4 if time.monotonic() - st["last_poll"] < 30 else 30
         if stop_event is None:
             time.sleep(delay)
         else:
@@ -341,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(payload)
             if self.path == "/api/status":
                 with state_lock:
-                    st["last_poll"] = time.time()
+                    st["last_poll"] = time.monotonic()
                     job = st["job"]
                     payload = {"app": APP_ID, "version": __version__,
                                "capabilities": {"quit": True}, "quitting": self.server.quitting,
@@ -385,6 +411,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(n) or b"{}")
             except (ValueError, UnicodeError):
                 raise sdgen.PhoneError("bad_param", "invalid JSON") from None
+            except OSError:                                  # the browser's connection, not the disk
+                raise sdgen.PhoneError("bad_param", "incomplete request body") from None
             if not isinstance(body, dict):
                 raise sdgen.PhoneError("bad_param", "JSON object required")
             if self.path == "/api/quit":
@@ -399,6 +427,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.json({"quitting": True, "after_job": busy}, 202)
                     self.server.shutdown_when_idle()
                 return
+            if self.path == "/api/page":                     # sent as the page opens and closes
+                self.server.page(body["id"], body.get("open") is True, body.get("replaces"))
+                return self.json({})
             if self.path == "/api/cancel":
                 with state_lock:
                     cancel = st["cancel"] if st["job"] and st["job"]["id"] == body.get("id") else None
@@ -412,6 +443,8 @@ class Handler(BaseHTTPRequestHandler):
                 with state_lock:
                     st["phones"] = sdgen.phone_status()
                 return self.json([sdgen.public_phone(p) for p in found])
+            if self.path == "/api/nearby":
+                return self.json(sdgen.nearby())
             if self.path == "/api/tokenize":
                 try:
                     p = sdgen.get_phone(body.get("phone_id"))
@@ -473,7 +506,7 @@ class Handler(BaseHTTPRequestHandler):
 
                 def fn():
                     stage("connect")
-                    p = sdgen.add_lan(host, name)
+                    p = sdgen.connect_lan(host, name)
                     sdgen.list_models(p)
                     st["phones"] = sdgen.phone_status()
             elif self.path == "/api/phones/transport":
@@ -523,13 +556,16 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"started": True, "job_id": job_id}, 202)
         except sdgen.PhoneError as e:
             self.error(e, 409 if e.code == "busy" else 400)
-        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError):
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             self.error(sdgen.PhoneError("bad_param", "invalid request"), 400)
+        except OSError:                                      # network errors arrive here as PhoneError
+            self.error(sdgen.PhoneError("save_failed", "could not write to the output folder"), 400)
 
 
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = False
+    quit_with_page = False                       # main() sets it when it opens the page itself
 
     def __init__(self, address, handler=Handler):
         if address[0] != HOST:
@@ -538,7 +574,34 @@ class Server(ThreadingHTTPServer):
         self.stop_event = threading.Event()
         self._shutdown_started = False
         self._quit_waiter_started = False
+        self._pages, self._page_closed = set(), 0.0
         super().__init__(address, handler)
+
+    def page(self, page_id, is_open, replaces=None):
+        """Track the open pages: when the last one closes, the program stops as well."""
+        with state_lock:
+            self._pages.discard(replaces)
+            if is_open:
+                self._pages.add(page_id)
+                return
+            self._pages.discard(page_id)
+            self._page_closed = time.monotonic()
+            if self._pages or not self.quit_with_page:
+                return
+        threading.Thread(target=self._quit_without_pages, daemon=True).start()
+
+    def _quit_without_pages(self):
+        # A reload closes the page too, a new launch asks for the status before it opens one,
+        # and a running image is saved first.
+        while not self.stop_event.wait(0.25):
+            with state_lock:
+                if self._pages:
+                    return
+                if (time.monotonic() - max(self._page_closed, st["last_poll"]) >= PAGE_GRACE
+                        and st["busy"] is None and not lock.locked()):
+                    self.quitting = True
+                    self.stop_event.set()
+                    self.shutdown_when_idle()
 
     def shutdown_when_idle(self):
         with state_lock:
@@ -571,23 +634,41 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+def open_page() -> None:
+    """Show the page in a window of its own, or in a browser tab where that is not possible."""
+    if sys.platform == "win32":
+        browser, size, executable = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024), 2
+        ctypes.windll.shlwapi.AssocQueryStringW(0, executable, "http", "open", browser, ctypes.byref(size))
+        own = Path(browser.value).stem.lower() in ("brave", "chrome", "msedge")
+        with suppress(OSError):                  # Windows comes with Edge, but it can be removed
+            os.startfile(browser.value if own else "msedge.exe", "open", f"--app={URL} --no-first-run")
+            return
+    webbrowser.open(URL)
+
+
 def main(open_browser=True, readiness_timeout=10) -> int:
     global _active_server
-    try:
-        srv = Server((HOST, PORT))
-    except OSError as error:
+    give_up = time.monotonic() + 5
+    while True:
         try:
-            running = status_at(PORT, timeout=3)
-        except (OSError, ValueError, http.client.HTTPException):
-            running = None
-        if is_our_status(running):
-            if open_browser:
-                webbrowser.open(URL)
-            return 0
-        if isinstance(running, dict) and running.get("app") == APP_ID:
-            raise StartupError(f"Another version of Local Dream Desktop is still running. Open {URL}, select "
-                               "Quit Local Dream Desktop, then start this version again.") from error
-        raise StartupError(f"Cannot listen on port {PORT}. Another program may be using it. Close it and try again.") from error
+            srv = Server((HOST, PORT))
+            break
+        except OSError as error:
+            try:
+                running = status_at(PORT, timeout=3)
+            except (OSError, ValueError, http.client.HTTPException):
+                running = {"quitting": True}     # no answer: it may be the last instant of a program that stops
+            if isinstance(running, dict) and running.get("quitting") and time.monotonic() < give_up:
+                time.sleep(0.2)
+                continue
+            if is_our_status(running):
+                if open_browser:
+                    open_page()
+                return 0
+            if isinstance(running, dict) and running.get("app") == APP_ID:
+                raise StartupError(f"Another version of Local Dream Desktop is still running. Open {URL}, select "
+                                   "Quit Local Dream Desktop, then start this version again.") from error
+            raise StartupError(f"Cannot listen on port {PORT}. Another program may be using it. Close it and try again.") from error
     _active_server = srv
     serving = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
     watching = None
@@ -608,7 +689,8 @@ def main(open_browser=True, readiness_timeout=10) -> int:
         watching = threading.Thread(target=watch, args=(srv.stop_event,), daemon=True)
         watching.start()
         if open_browser:
-            webbrowser.open(URL)
+            srv.quit_with_page = True
+            open_page()
         serving.join()
         return 0
     except KeyboardInterrupt:

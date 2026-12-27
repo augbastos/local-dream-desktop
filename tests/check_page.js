@@ -11,10 +11,12 @@ const elements = new Map(), timers = new Map(), intervals = new Map(), requests 
 let timerID = 0, paired = false, official = false, statusJob = null, focusedElement = null;
 let statusOffline = false, customStatus = null, quitBusy = false, memoryGate = null, fileReads = 0;
 let galleryItems = [], modelsFixture = [], jpegBytes = 1;
-const stored = new Map();
+const stored = new Map(), session = new Map([["ld-page", "before"]]), beacons = [], pageEvents = {}, documentEvents = {};
+let windowClosed = false;
 const statusContract = process.argv.includes("--status-contract");
 if (statusContract) customStatus = JSON.parse(fs.readFileSync(0, "utf8"));
 let lanFailure = false;
+let nearbyItems = [];
 function element() {
   return { value: "", textContent: "", innerHTML: "", hidden: false, disabled: false,
     dataset: {}, classList: { add() {}, remove() {}, contains() { return false; }, toggle() {} },
@@ -84,7 +86,8 @@ function canvasElement() {
   };
   return canvas;
 }
-const context = vm.createContext({ console, URLSearchParams, navigator: { language: "en" },
+const context = vm.createContext({ console, URLSearchParams, navigator: { language: "en",
+    sendBeacon(url, body) { beacons.push({ url, ...JSON.parse(body) }); return true; } },
   localStorage: { getItem(key) { return stored.get(key) ?? null; }, setItem(key, value) { stored.set(key, value); } },
   // A picture is { type, size, data } plus the pixels the browser would decode; a smaller copy takes 1 byte a pixel.
   async createImageBitmap(file) { if (file.fail || file.cut) throw new Error(); return { width: file.width || 512, height: file.height || 512 }; },
@@ -102,8 +105,9 @@ const context = vm.createContext({ console, URLSearchParams, navigator: { langua
       if (!elements.has(id)) elements.set(id, ["maskcanvas", "maskbase"].includes(id) ? canvasElement() : element());
       return elements.get(id);
     },
-    querySelectorAll() { return []; }, addEventListener() {}, createElement: element },
-  window: { scrollTo() {} },
+    querySelectorAll() { return []; }, addEventListener(name, fn) { documentEvents[name] = fn; }, createElement: element },
+  window: { scrollTo() {}, close() { windowClosed = true; }, addEventListener(name, fn) { pageEvents[name] = fn; } },
+  sessionStorage: { getItem: (key) => session.get(key) ?? null, setItem: (key, value) => session.set(key, value) },
   setTimeout(fn, delay) { const id = ++timerID; timers.set(id, { fn, delay }); return id; },
   clearTimeout(id) { timers.delete(id); }, setInterval(fn, delay) { const id = ++timerID; intervals.set(id, { fn, delay }); return id; },
   async fetch(url, opts = {}) {
@@ -119,7 +123,8 @@ const context = vm.createContext({ console, URLSearchParams, navigator: { langua
     }
     if (String(url).startsWith("/api/memory") && memoryGate) await memoryGate;
     let data;
-    if (url === "/api/desktop-link") data = { url: "localdream://pair?t=" + "0".repeat(32) + "&n=Example" };
+    if (url === "/api/nearby") data = nearbyItems;
+    else if (url === "/api/desktop-link") data = { url: "localdream://pair?t=" + "0".repeat(32) + "&n=Example" };
     else if (url === "/api/gallery") data = galleryItems;
     else if (url === "/api/models") data = modelsFixture;
     else if (url === "/api/discover") data = paired ? [{ host: "192.0.2.50", phone_id: "example", state: "ready", desktop_link: { token_ok: true } }] : [];
@@ -172,7 +177,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   await tick();
   assert.equal(context.document.getElementById("desktoppair"), null);
   assert.ok(!elements.get("stage").innerHTML.includes(copy.en.c_scan));
-  assert.equal(requests.length, beforeUnknown);
+  assert.deepEqual(requests.slice(beforeUnknown).map((r) => r.url), ["/api/nearby"]);
   vm.runInContext('phones.phones = [{ id: "extension", features: { desktop_link: true } }]; renderStage();', context);
   await tick();
   assert.ok(elements.get("pairqr").innerHTML.includes("<svg"));
@@ -490,7 +495,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
     assert.equal(context.document.getElementById("desktoppair"), null);
     assert.equal(context.document.getElementById("pairqr"), null);
     assert.equal(context.document.getElementById("pairnote"), null);
-    assert.equal(requests.length, beforeOfficial);
+    assert.deepEqual(requests.slice(beforeOfficial).map((r) => r.url), ["/api/nearby"]);
     assert.ok(!elements.get("stage").innerHTML.includes(copy[language].c_scan));
     assert.ok(!elements.get("stage").innerHTML.includes(copy[language].c_scan_hint));
     assert.ok(elements.get("stage").innerHTML.includes('id="lanf"'));
@@ -514,7 +519,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   const beforeStateOnly = requests.length;
   await tick();
   assert.equal(context.document.getElementById("desktoppair"), null);
-  assert.equal(requests.length, beforeStateOnly);
+  assert.ok(!requests.slice(beforeStateOnly).some((r) => ["/api/desktop-link", "/api/discover"].includes(r.url)));
   // A discovered phone that accepts the token closes the panel with success.
   official = false; paired = true;
   await vm.runInContext("pollStatus()", context);
@@ -580,20 +585,55 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   await elements.get("modelrefresh").onclick();
   assert.ok(requests.slice(beforeRefresh).some((r) => r.url === "/api/connect" && r.method === "POST"));
   assert.ok(requests.slice(beforeRefresh).some((r) => r.url === "/api/models"));
-  // Onboarding starts with a choice; both sets of steps are hidden until chosen.
+  // Onboarding looks for the phone by itself; every phone found is one click away.
   vm.runInContext('waiting = requestPending = false; phones = { phones: [], adb_available: false }; view = { kind: "connect" }; renderStage();', context);
+  await tick();
   assert.ok(elements.get("stage").innerHTML.includes(copy.en.c_required));
-  assert.equal((elements.get("stage").innerHTML.match(/<section class="way" hidden>/g) || []).length, 2);
-  assert.ok(elements.get("stage").innerHTML.includes(`<summary>${copy.en.c_advanced}</summary>`));
-  elements.get("chooseusb").onclick();
-  assert.equal((elements.get("stage").innerHTML.match(/<section class="way" hidden>/g) || []).length, 1);
+  assert.ok(elements.get("nearby").innerHTML.includes(copy.en.c_look));
   assert.ok(elements.get("usbnote").innerHTML.includes(copy.en.c_no_adb));
   assert.ok(elements.get("usbnote").innerHTML.includes("https://developer.android.com/tools/releases/platform-tools"));
-  elements.get("choosewifi").onclick();
-  assert.equal(focusedElement, elements.get("choosewifi")); // the redrawn button keeps the keyboard focus
-  assert.equal(vm.runInContext("view.connection", context), "wifi");
+  assert.ok(elements.get("stage").innerHTML.includes(`<details class="way" ><summary>${copy.en.c_missing}</summary>`)); // typing an address is the fallback
+  nearbyItems = [{ host: "192.0.2.60", name: context.attack }];
+  vm.runInContext("renderStage()", context);
+  await tick();
+  assert.ok(elements.get("nearby").innerHTML.includes('data-host="192.0.2.60"'));
+  assert.ok(!elements.get("nearby").innerHTML.includes("<img src=x")); // the name comes from the network
+  const press = (dataset) => elements.get("nearby").onclick({ target: { closest: () => ({ dataset }) } });
+  await press({ host: "192.0.2.60" });
+  assert.deepEqual(requests.filter((r) => r.url === "/api/phones/add_lan").at(-1).body, { host: "192.0.2.60" });
+  // A phone reached by adb is offered with its host mode off; one already added is not offered twice.
+  vm.runInContext('waiting = requestPending = false; phones = { usb_waiting: true, phones: [{ id: "cable", name: "Cable", host: "192.0.2.60", state: "no_host_mode", has_adb: true }] }; view = { kind: "connect" }; renderStage();', context);
+  await tick();
+  assert.ok(elements.get("nearby").innerHTML.includes('data-phone="cable"'));
+  assert.ok(!elements.get("nearby").innerHTML.includes("data-host="));
+  assert.ok(elements.get("nearby").innerHTML.includes(copy.en.c_allow));
+  await press({ phone: "cable" });
+  assert.deepEqual(requests.filter((r) => r.url === "/api/host_mode").at(-1).body, { phone_id: "cable" });
+  // A phone last used by cable is offered on Wi-Fi once it is unplugged, not while it is ready.
+  nearbyItems = [{ host: "192.0.2.61", name: "Cable" }];
+  for (const [state, offered] of [["usb_unplugged", true], ["ready", false]]) {
+    context.testState = state;
+    vm.runInContext('waiting = requestPending = false; phones = { phones: [{ id: "cable", name: "Cable", transport: "usb", host: "192.0.2.61", state: testState }] }; view = { kind: "connect" }; renderStage();', context);
+    await tick();
+    assert.equal(elements.get("nearby").innerHTML.includes('data-host="192.0.2.61"'), offered);
+  }
+  // A cable connection started in the background keeps a typed address if it fails, and the panel still closes by itself.
+  vm.runInContext('phones = { phones: [] }; view = { kind: "connect", auto: true, host: "192.0.2.62" }; renderStage();', context);
+  customStatus = { now: Date.now() / 1000, busy: "connecting", phones: { phones: [] } };
+  await vm.runInContext("pollStatus()", context);
+  Object.assign(customStatus, { busy: null, error: { code: "timeout" } });
+  await vm.runInContext("pollStatus()", context);
+  assert.equal(vm.runInContext('[view.kind, view.auto, view.host].join()', context), "connect,true,192.0.2.62");
+  customStatus = null;
+  // Leaving the panel stops the search.
+  vm.runInContext('waiting = requestPending = false; phones = { phones: [], adb_available: false }; view = { kind: "empty" }; renderStage();', context);
+  const beforeLeft = requests.length;
+  await tick();
+  assert.ok(!requests.slice(beforeLeft).some((r) => r.url === "/api/nearby"));
+  nearbyItems = [];
+  vm.runInContext('nearby = []; view = { kind: "connect" }; renderStage();', context);
   // Exercise both an immediate HTTP rejection and an accepted background connect
-  // that fails after a busy poll. Neither may discard the selected mode or IP.
+  // that fails after a busy poll. Neither may discard the typed IP.
   for (const immediate of [true, false]) {
     const host = "192.0.2.77";
     elements.get("lhost").value = host;
@@ -611,13 +651,11 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
       await vm.runInContext("pollStatus()", context);
     }
     assert.equal(vm.runInContext("view.kind", context), "connect");
-    assert.equal(vm.runInContext("view.connection", context), "wifi");
     assert.equal(vm.runInContext("view.host", context), host);
     assert.equal(elements.get("lhost").value, host);
     assert.equal(elements.get("cerr").hidden, false);
     assert.equal(elements.get("cerr").textContent, copy.en.timeout);
-    assert.equal((elements.get("stage").innerHTML.match(/<section class="way" hidden>/g) || []).length, 1);
-    assert.match(elements.get("stage").innerHTML, /<form id="lanf"[\s\S]*id="lhost"[\s\S]*id="cerr"[\s\S]*<\/form>/);
+    assert.ok(elements.get("stage").innerHTML.includes(`<details class="way" open><summary>${copy.en.c_missing}</summary>`));
     vm.runInContext("renderStage()", context);
     assert.equal(elements.get("lhost").value, host);
   }
@@ -875,11 +913,145 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   elements.get("seed").value = "77"; elements.get("seed").oninput(); reload();
   assert.equal(elements.get("adv").open, true); // a remembered seed repeats the same picture: show it
   for (const broken of ["{", "null", '{"size":"64x64"}']) { stored.set("ld-opts", broken); reload(); assert.equal(elements.get("prompt").value, "page default"); }
+  // With two phones, a saved phone that is off at reload is only stood in for: nothing is stored until the user changes something.
+  const phoneOf = (id, state) => ({ ...droppedPhone(state), id, name: id,
+    models: [1, 2].map((n) => ({ ...droppedPhone(state).models[0], id: `${id}${n}`, defaults: { width: 512, height: 512, steps: 4, negative_prompt: `neg ${id}${n}` } })) });
+  const fleet = (states) => {
+    modelsFixture = Object.entries(states).map(([id, state]) => phoneOf(id, state));
+    customStatus = { now: Date.now() / 1000, quit: true, busy: null, phones: { phones: modelsFixture } };
+  };
+  const poll = async (states) => { fleet(states); await vm.runInContext("pollStatus()", context); };
+  const openPage = async (states) => {
+    fleet(states);
+    for (const id of ["prompt", "neg"]) elements.get(id).value = "";
+    vm.runInContext('phones = { phones: [] }; catalog = []; sel = null; awayKey = null; samplePrompt = null; opts = { ...FALLBACK, key: "" }; waiting = requestPending = false; refData = null; view = { kind: "empty" }; restoreSettings(); sync();', context);
+    await vm.runInContext("loadModels()", context);
+    await vm.runInContext("pollStatus()", context);
+  };
+  const shown = () => [vm.runInContext("opts.key", context), ...["neg", "seed", "steps", "prompt"].map((id) => String(elements.get(id).value))];
+  const storage = () => JSON.stringify([...stored].filter(([key]) => key !== "ld-lang").sort());
+  const onA = ["a/a2", "my negative", "77", "13", "my prompt"];
+  const saveOnA = async () => {
+    stored.clear();
+    await openPage({ a: "ready", b: "ready" });
+    elements.get("model").value = "a2"; elements.get("model").onchange();
+    for (const [id, value] of [["neg", "my negative"], ["seed", "77"], ["steps", "13"], ["prompt", "my prompt"]]) { elements.get(id).value = value; elements.get(id).oninput(); }
+    assert.deepEqual(shown(), onA);
+    return storage();
+  };
+  let kept = await saveOnA();
+  await openPage({ a: "unreachable", b: "ready" });
+  assert.deepEqual(shown(), ["b/b1", "neg b1", "", "4", "my prompt"]);
+  assert.equal(storage(), kept, "standing in for a phone that is off must not store anything");
+  // Later reads of the list (a job ends, Refresh, phones appear or drop) store nothing either.
+  await vm.runInContext("loadModels()", context);
+  await elements.get("modelrefresh").onclick();
+  // A connect job that ends with an error may still have read a new list from another phone.
+  const listed = modelsFixture;
+  modelsFixture = modelsFixture.map((p) => p.id === "b" ? { ...p, models: [...p.models, { ...p.models[0], id: "b-new" }] } : p);
+  customStatus = { ...customStatus, busy: null, error: { code: "timeout" } };
+  await vm.runInContext("pollStatus()", context);
+  assert.ok(vm.runInContext('catalog.find((p) => p.id === "b").models.some((m) => m.id === "b-new")', context), "a failed refresh must still show the models it read");
+  customStatus = { ...customStatus, error: null };
+  modelsFixture = listed;
+  await vm.runInContext("loadModels()", context);
+  await poll({ a: "timeout", b: "unreachable" });
+  await poll({ a: "timeout", b: "ready" });
+  modelsFixture = modelsFixture.filter((p) => p.id !== "b").concat(phoneOf("c", "ready"));
+  await vm.runInContext("loadModels()", context);
+  assert.equal(vm.runInContext("sel.phone.id", context), "c");
+  assert.equal(storage(), kept);
+  await openPage({ a: "ready", b: "ready" });
+  assert.deepEqual(shown(), onA); // reopened with that phone back
+  // Without a reload the page goes back to it, also when no phone was ready at first.
+  for (const atLoad of ["ready", "unreachable"]) {
+    await openPage({ a: "unreachable", b: atLoad });
+    await poll({ a: "unreachable", b: "ready" });
+    assert.equal(vm.runInContext("sel.phone.id", context), "b");
+    await poll({ a: "ready", b: "ready" });
+    assert.deepEqual(shown(), onA, `back without a reload, the other phone ${atLoad} at load`);
+    assert.equal(elements.get("device").value, "a");
+    assert.equal(storage(), kept);
+  }
+  // The phone standing in leaves the list and returns: the saved phone is still the one waited for.
+  await openPage({ a: "unreachable", b: "ready" });
+  await poll({ a: "unreachable" });
+  await poll({ a: "unreachable", b: "unreachable", c: "ready" });
+  await poll({ a: "ready", c: "ready" });
+  assert.deepEqual(shown(), onA);
+  assert.equal(storage(), kept);
+  // With no phone standing in, nothing on screen was replaced: another tab's stored text is not copied over this one.
+  await saveOnA();
+  await openPage({ a: "unreachable" });
+  elements.get("prompt").value = "tab one"; elements.get("prompt").oninput();
+  await poll({ a: "no_host_mode" });
+  stored.set("ld-opts", stored.get("ld-opts").replace("tab one", "tab two"));
+  await poll({ a: "ready" });
+  assert.deepEqual(shown(), [...onA.slice(0, 4), "tab one"]);
+  // Once the user changes something on the phone standing in, the page stays there and stores it.
+  const changes = {
+    typing: () => { elements.get("prompt").value = "new prompt"; elements.get("prompt").oninput(); },
+    "negative prompt": () => { elements.get("neg").value = "other negative"; elements.get("neg").oninput(); },
+    "a control": () => { elements.get("steps").value = "9"; elements.get("steps").oninput(); },
+    "a model": () => { elements.get("model").value = "b2"; elements.get("model").onchange(); },
+    "the phone": () => { elements.get("device").value = "b"; elements.get("device").onchange(); },
+    generating: () => elements.get("f").onsubmit({ preventDefault() {} }),
+    "a picture": () => vm.runInContext('setRef({ type: "image/png", size: 1, data: "data:image/png;base64,x" }, "x.png")', context),
+    "the image mode": () => elements.get("refmode").onchange(),
+    "the mask": () => elements.get("paintmask").onclick(),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    kept = await saveOnA();
+    await openPage({ a: "unreachable", b: "ready" });
+    await change();
+    vm.runInContext("waiting = false;", context);
+    const onB = shown();
+    assert.equal(JSON.parse(stored.get("ld-opts")).opts.key, onB[0], `${name} stores the phone in use`);
+    await poll({ a: "ready", b: "ready" });
+    assert.deepEqual(shown(), onB, `${name} keeps the phone in use`);
+  }
+  // From that change on, a removed phone is replaced and stored as usual.
+  await saveOnA();
+  await openPage({ a: "unreachable", b: "ready" });
+  changes["a control"]();
+  await poll({ a: "unreachable", c: "ready" });
+  assert.equal(JSON.parse(stored.get("ld-opts")).opts.key, "c/c1");
+  // A saved phone removed from the list, and a first visit, store the phone in use at once.
+  await saveOnA();
+  await openPage({ b: "ready" });
+  assert.equal(JSON.parse(stored.get("ld-opts")).opts.key, "b/b1");
+  assert.equal(JSON.parse(stored.get("ld-opts")).prompt, "my prompt");
+  stored.clear();
+  await openPage({ a: "ready", b: "ready" });
+  assert.equal(JSON.parse(stored.get("ld-opts")).opts.key, "a/a1");
+  assert.equal(stored.get("ld-model-a"), "a1");
   // Idle quit also terminates polling immediately after an acknowledged response.
   statusOffline = false; quitBusy = false;
   vm.runInContext('stopped = quitting = waiting = false;', context);
   await vm.runInContext("quitDesktop()", context);
   assert.equal(vm.runInContext("stopped", context), true);
   assert.deepEqual(requests.filter((r) => r.url === "/api/quit").at(-1).body, {});
+  assert.ok(windowClosed, "after quitting the window closes itself where the browser allows it");
+  // The program is told when this page opens and closes, also when the browser keeps it for the Back button.
+  pageEvents.pagehide();
+  pageEvents.pageshow({ persisted: false });
+  pageEvents.pageshow({ persisted: true });
+  const id = session.get("ld-page");
+  assert.ok(id && id !== "before");
+  assert.deepEqual([beacons[0], ...beacons.slice(-2)], [true, false, true].map((open) => ({ url: "/api/page", id, open })));
+  // A program started again learns of this page when the page finds it, or is looked at again.
+  let told = beacons.length;
+  vm.runInContext("stopped = false; backendLost = true;", context);
+  await vm.runInContext("pollStatus()", context);
+  assert.deepEqual(beacons.slice(told), [{ url: "/api/page", id, open: true }]);
+  await vm.runInContext("pollStatus()", context);
+  documentEvents.visibilitychange();
+  vm.runInContext("stopped = true;", context);
+  documentEvents.visibilitychange();
+  assert.equal(beacons.length, told + 2, "a page whose program was quit does not keep the next one running");
+  // Only a page the browser put to sleep is replaced: a duplicated tab has the same stored id as the one still open.
+  context.document.wasDiscarded = true;
+  vm.runInContext(script.match(/try \{ presence\(true[\s\S]*?presence\(true\); \}/)[0], context);
+  assert.equal(beacons.at(-1).replaces, id);
   console.log("Page smoke passed: five languages, onboarding, transport/error recovery, image limits, memory concurrency, focus stability, quit/busy/after-job and existing editing/pairing/diagnosis flows.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

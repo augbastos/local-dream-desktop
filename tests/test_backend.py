@@ -1,9 +1,11 @@
 import base64
+import errno
 import http.client
 import io
 import json
 import os
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -11,7 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -46,6 +48,12 @@ class BackendCase(unittest.TestCase):
         refresh_clock = patch.object(studio, "_catalog_refresh_after", {})
         refresh_clock.start()
         self.addCleanup(refresh_clock.stop)
+        usb_clock = patch.object(studio, "_usb_retry_after", 0.0, create=True)
+        usb_clock.start()
+        self.addCleanup(usb_clock.stop)
+        usb_tried = patch.object(studio, "_usb_tried", set(), create=True)
+        usb_tried.start()
+        self.addCleanup(usb_tried.stop)
         # Test atomic replacement/cleanup on real files, without measuring physical
         # disk flush latency. Production still fsyncs every completed write.
         flush = patch.object(sdgen.os, "fsync", return_value=None)
@@ -1855,6 +1863,205 @@ class StudioTests(BackendCase):
         self.assertEqual(sdgen._read_registry()["ignored_serials"], [])
 
 
+    @contextmanager
+    def block_connect(self, port):
+        """Make connections to one phone port hang, as for a phone that left the network."""
+        entered, release, late = threading.Event(), threading.Event(), []
+        real = socket.create_connection
+
+        def connect(address, *args, **kwargs):
+            if address[1] != port:
+                return real(address, *args, **kwargs)
+            entered.set()
+            release.wait(10)
+            late.append(socket.socket())
+            return late[-1]
+
+        with patch.object(socket, "create_connection", connect):
+            try:
+                yield entered, release, late
+            finally:
+                release.set()
+
+    def test_cancel_does_not_wait_for_a_connection_being_opened(self):
+        fake = self.fake()
+        self.record()
+        for name, port in zip(("control", "image"), fake.ports):
+            with self.subTest(port=name), self.block_connect(port) as (entered, release, late):
+                _, started = self.request("POST", "/api/generate", {"prompt": "garden", "phone_id": "example"})
+                self.assertTrue(entered.wait(10))
+                began = time.monotonic()
+                self.assertEqual(self.request("POST", "/api/cancel", {"id": started["job_id"]}),
+                                 (200, {"cancelled": True}))
+                self.wait_idle()
+                self.assertLess(time.monotonic() - began, 1)
+                self.assertEqual(studio.st["error"]["code"], "cancelled")
+                release.set()
+                end = time.monotonic() + 5
+                while (not late or late[0].fileno() != -1) and time.monotonic() < end:
+                    time.sleep(0.01)
+                self.assertEqual([s.fileno() for s in late], [-1])     # the late connection is not left open
+
+    def test_watched_connection_keeps_its_failure_codes(self):
+        cancel = studio.Cancel()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            base = f"http://127.0.0.1:{sock.getsockname()[1]}"    # bound but not listening: refused
+            self.code("connection_refused", sdgen.Api(base, base, trusted=False, watch=cancel.watch).info)
+        for failure, expected in ((TimeoutError(), "timeout"), (socket.gaierror(11001, "no name"), "unreachable")):
+            with self.subTest(expected=expected), patch.object(socket, "create_connection", side_effect=failure):
+                self.code(expected, sdgen.Api(base, base, trusted=False, watch=cancel.watch).info)
+
+    def test_unwatched_connection_uses_no_extra_thread(self):
+        seen = []
+
+        def connect(*args, **kwargs):
+            seen.append(threading.current_thread())
+            raise ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+
+        with patch.object(socket, "create_connection", connect):
+            self.code("connection_refused", sdgen.Api("http://192.0.2.1:1", "http://192.0.2.1:2", trusted=False).info)
+        self.assertEqual(seen, [threading.current_thread()])
+
+    def refresh_with(self, failures, path="/api/connect"):
+        """Run a refresh where listing the models of the named phones fails."""
+        real = sdgen.list_models
+
+        def list_models(phone, *args, **kwargs):
+            if phone["id"] in failures:
+                raise sdgen.PhoneError("not_paired")
+            return real(phone, *args, **kwargs)
+
+        with patch.object(sdgen, "list_models", list_models):
+            if path:
+                self.assertEqual(self.request("POST", path, {})[0], 202)
+            else:
+                self.assertIsNotNone(studio.run("connecting", studio.reconnect))
+            self.wait_idle()
+        return studio.st["error"] and studio.st["error"]["code"]
+
+    def catalogs(self):
+        return {p["id"]: [m["id"] for m in p["models"]] for p in sdgen.phones()}
+
+    def two_phones(self):
+        self.fake()
+        stale = {"host": "127.0.0.1", "transport": "lan", "models": [model("sdxl")], "use_img2img": True}
+        sdgen.save_phones([{"id": pid, "name": pid, **stale} for pid in ("first", "second")])
+
+    def test_one_phone_that_fails_does_not_stop_the_others_refreshing(self):
+        self.two_phones()
+        self.assertIsNone(self.refresh_with({"first"}))
+        self.assertEqual(self.catalogs(), {"first": ["sdxl"], "second": ["sd15"]})
+        self.assertEqual([p["state"] for p in studio.st["phones"]["phones"]], ["ready", "ready"])
+
+    def test_refresh_reports_the_failure_when_no_phone_was_read(self):
+        self.two_phones()
+        self.assertEqual(self.refresh_with({"first", "second"}), "not_paired")
+        self.assertEqual([p["state"] for p in studio.st["phones"]["phones"]], ["ready", "ready"])
+
+    def test_usb_failure_does_not_stop_wifi_phones_refreshing(self):
+        for include_ignored, path, expected in ((True, "/api/connect", "timeout"), (False, None, None)):
+            with self.subTest(include_ignored=include_ignored):
+                self.fake()
+                self.record(models=[model("sdxl")])
+                with patch.object(sdgen, "connect_usb", side_effect=sdgen.PhoneError("timeout", "adb timed out")):
+                    self.assertEqual(self.refresh_with(set(), path), expected)
+                self.assertEqual(self.catalogs(), {"example": ["sd15"]})
+                self.assertEqual(studio.st["phones"]["phones"][0]["state"], "ready")
+
+    def assert_save_failed(self, error):
+        self.assertEqual(error["error" if "error" in error else "code"], "save_failed")
+        self.assertNotIn(str(self.out), error["detail"])
+        self.assertNotIn(self.out.name, error["detail"])
+
+    def read_only(self, path):
+        path.touch()
+        if not path.stat().st_size:
+            path.write_bytes(b"\0")
+        os.chmod(path, stat.S_IREAD)
+        self.addCleanup(os.chmod, path, stat.S_IREAD | stat.S_IWRITE)
+
+    def generate(self):
+        return self.request("POST", "/api/generate", {"prompt": "garden", "phone_id": "example"})
+
+    def test_full_disk_during_a_job_is_save_failed(self):
+        fake = self.fake()
+        self.record()
+        with patch.object(sdgen, "_atomic_json", side_effect=OSError(errno.ENOSPC, "No space left", str(self.out))):
+            self.assertEqual(self.generate()[0], 202)
+            self.wait_idle()
+        self.assert_save_failed(studio.st["error"])
+        self.assertIsNone(studio.st["diagnosis"])     # the page would headline a phone problem instead
+        self.assertEqual(fake.posts("/generate"), [])
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to replace a read-only file")
+    def test_read_only_registry_is_save_failed(self):
+        self.fake()
+        self.record()
+        self.read_only(sdgen.PHONES)
+        self.assertEqual(self.generate()[0], 202)
+        self.wait_idle()
+        self.assert_save_failed(studio.st["error"])
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to delete a read-only file")
+    def test_read_only_image_cannot_be_deleted_and_says_so(self):
+        image = self.out / "2026-01-01" / "example.png"
+        image.parent.mkdir()
+        self.read_only(image)
+        status, data = self.request("POST", "/api/delete", {"url": "/out/2026-01-01/example.png"})
+        self.assertEqual(status, 400)
+        self.assert_save_failed(data)
+        self.assertTrue(image.exists())
+
+    def test_cancel_wins_over_a_full_disk(self):
+        cancel = studio.Cancel()
+
+        def fn():
+            cancel.request()
+            raise OSError(errno.ENOSPC, "No space left")
+
+        studio.run("generating", fn, cancel=cancel)
+        self.wait_idle()
+        self.assertEqual(studio.st["error"]["code"], "cancelled")
+
+    def test_unwritable_folder_before_the_job_is_save_failed(self):
+        self.fake()
+        self.record()
+        (self.out / "locks").mkdir(exist_ok=True)
+        self.read_only(self.out / "locks" / "example.lock")
+        for path, body in (("/api/generate", {"prompt": "garden", "phone_id": "example"}),
+                           ("/api/phones/transport", {"phone_id": "example", "transport": "lan"}),
+                           ("/api/phones/remove", {"phone_id": "example"})):
+            with self.subTest(path=path):
+                status, data = self.request("POST", path, body)
+                self.assertEqual(status, 400)
+                self.assert_save_failed(data)
+
+    def test_unwritable_identity_lock_is_not_a_phone_problem(self):
+        fake = self.fake()
+        self.record()
+        sdgen.desktop_link()
+        self.read_only(self.out / "locks" / "_desktop_link.lock")
+        self.code("save_failed", sdgen.Api(*fake.bases, trusted=True).info)
+
+    def test_adb_that_cannot_start_is_not_a_disk_problem(self):
+        with patch.object(sdgen.subprocess, "run", side_effect=PermissionError(13, "Access is denied")):
+            self.code("no_adb", sdgen._adb_raw, "devices")
+
+    def test_browser_connection_failure_is_not_a_disk_problem(self):
+        real = json.loads
+
+        def loads(data, *args, **kwargs):
+            if data == b'{"marker": 1}':
+                raise ConnectionResetError()
+            return real(data, *args, **kwargs)
+
+        with patch.object(studio.json, "loads", loads):
+            status, data = self.request("POST", "/api/stop", {"marker": 1})
+        self.assertEqual((status, data["error"]), (400, "bad_param"))
+
+
+
 class UsbAdoptionTests(BackendCase):
     def test_plugging_in_a_wifi_phone_reuses_its_record(self):
         self.record(id="example", host="192.0.2.10")            # added over Wi-Fi: no serial on record
@@ -1866,6 +2073,74 @@ class UsbAdoptionTests(BackendCase):
         self.assertEqual([p["id"] for p in phones], ["example"])
         self.assertEqual(phones[0]["serialno"], "example-hardware")
         self.assertEqual(phones[0]["transport"], "lan")          # the user's choice is kept
+
+    @contextmanager
+    def faulty_and_healthy(self, fault, healthy=True):
+        """A USB device that fails at `fault`, listed first, and optionally a good one."""
+        devices = {"faulty-usb": "device"} | ({"good-usb": "device"} if healthy else {})
+        self.set_adb(devices=devices, props={"faulty-usb": {"ro.serialno": "" if fault == "empty" else "faulty-hardware"},
+                                             "good-usb": {"ro.serialno": "good-hardware"}})
+        real = sdgen._adb_raw
+
+        def adb(*args, **kwargs):
+            if "faulty-usb" in args and (fault == "getprop" or fault == "late" and any("wlan0" in a for a in args)):
+                raise sdgen.PhoneError("timeout", "adb timed out")
+            return real(*args, **kwargs)
+
+        with patch.object(sdgen, "_adb_raw", adb), patch.object(sdgen, "endpoints", return_value=None), \
+                patch.object(sdgen, "host_up", return_value=False):
+            yield
+
+    def poll(self, times):
+        """Background polls; returns how many connect jobs they started."""
+        before = studio._job_id
+        for _ in range(times):
+            studio.refresh_phones()
+            self.wait_idle()
+        return studio._job_id - before
+
+    def test_one_faulty_usb_device_does_not_block_a_healthy_one(self):
+        for fault in ("empty", "getprop", "late"):
+            with self.subTest(fault=fault), self.faulty_and_healthy(fault):
+                sdgen.save_phones([])
+                sdgen._hardware_serials.clear()
+                studio._usb_retry_after = 0.0
+                self.assertEqual(len(sdgen.connect_usb()), 1)
+                self.assertEqual([p["serialno"] for p in sdgen.phones()], ["good-hardware"])
+                sdgen.save_phones([])
+                self.assertEqual(self.poll(3), 1)
+                self.assertEqual([p["serialno"] for p in sdgen.phones()], ["good-hardware"])
+                self.assertIsNone(studio.st["error"])
+
+    def test_one_faulty_usb_device_alone_is_not_retried_at_every_poll(self):
+        for fault, jobs in (("empty", 0), ("getprop", 0), ("late", 1)):
+            with self.subTest(fault=fault), self.faulty_and_healthy(fault, healthy=False):
+                sdgen._hardware_serials.clear()
+                studio._usb_retry_after = 0.0
+                self.assertEqual(self.poll(3), jobs)
+
+    def test_a_phone_plugged_in_after_another_is_added_at_the_next_poll(self):
+        for fault, added in ((None, ["faulty-hardware", "good-hardware"]), ("late", ["good-hardware"])):
+            with self.subTest(first=fault or "healthy"), self.faulty_and_healthy(fault):
+                sdgen.save_phones([])
+                sdgen._hardware_serials.clear()
+                studio._usb_retry_after = 0.0
+                self._adb_state["devices"] = {"faulty-usb": "device"}
+                self.assertEqual(self.poll(1), 1)
+                self._adb_state["devices"] = {"good-usb": "device", "faulty-usb": "device"}
+                self.assertEqual(self.poll(3), 1)
+                self.assertEqual(sorted(p["serialno"] for p in sdgen.phones()), added)
+
+    def test_a_failed_usb_connection_is_retried_after_a_while_or_a_replug(self):
+        with self.faulty_and_healthy("late", healthy=False):
+            self.assertEqual(self.poll(2), 1)
+            with patch.object(studio.time, "monotonic", return_value=time.monotonic() + 61):
+                self.assertEqual(self.poll(1), 1)
+            devices = self._adb_state["devices"]
+            self._adb_state["devices"] = {}
+            self.assertEqual(self.poll(1), 0)
+            self._adb_state["devices"] = devices
+            self.assertEqual(self.poll(1), 1)
 
 
 class ConnectionUxTests(BackendCase):

@@ -286,7 +286,7 @@ class DesktopLinkStudioTests(test_backend.BackendCase):
         query = urllib.parse.parse_qs(parsed.query)
         self.assertTrue(query["t"][0] == sdgen.desktop_link()["token"])
         self.assertEqual(self.request("GET", "/vendor/qrcode.js")[0], 200)
-        for route in ("/api/desktop-link", "/vendor/qrcode.js", "/api/discover", "/api/memory"):
+        for route in ("/api/desktop-link", "/vendor/qrcode.js", "/api/discover", "/api/nearby", "/api/memory"):
             for headers in ({"Host": "foreign.example"}, {"Origin": "https://foreign.example"}):
                 self.assertEqual(self.request("GET", route, headers=headers)[0], 403)
         with patch.object(sdgen, "_devices", return_value={}), patch.object(sdgen, "discover", return_value=[]) as discover:
@@ -294,6 +294,10 @@ class DesktopLinkStudioTests(test_backend.BackendCase):
             discover.assert_not_called()
             self.assertEqual(self.request("POST", "/api/discover", {}), (200, []))
             discover.assert_called_once_with(adopt=True)
+        with patch.object(sdgen, "nearby", return_value=[{"host": "192.0.2.50", "name": "Example"}]) as nearby:
+            self.assertEqual(self.request("GET", "/api/nearby")[0], 404)
+            nearby.assert_not_called()
+            self.assertEqual(self.request("POST", "/api/nearby", {}), (200, [{"host": "192.0.2.50", "name": "Example"}]))
         page = studio.HTML.read_text(encoding="utf-8")
         self.assertLess(page.index('${t("c_scan")}'), page.index('${t("c_usb")}'))
         self.assertIn('qrcode(0, "M")', page)

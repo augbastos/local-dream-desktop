@@ -5,6 +5,7 @@ routes, ignored headers and error envelopes. RemoteHostService.kt defines
 selection, stop and service lifetime. The shared native generation fixture
 exercises the desktop client; these Kotlin files do not define its SSE payloads.
 """
+import os
 import threading
 import unittest
 from unittest.mock import patch
@@ -14,7 +15,7 @@ from PIL import Image
 import sdgen
 import studio
 from tests import test_backend
-from tests.fakeld import result
+from tests.fakeld import FakeLD, result
 
 
 class OfficialAppTests(test_backend.BackendCase):
@@ -146,6 +147,69 @@ class OfficialAppTests(test_backend.BackendCase):
         self.assertFalse((self.out / "desktop-link.json").exists())
         sdgen.ensure_host(phone)
         self.assertEqual(sdgen.phone_status()["phones"][0]["state"], "ready")
+
+    def test_nearby_finds_a_new_phone_and_never_adds_it(self):
+        fake = self.fake()
+        with patch.object(sdgen, "_lan_hosts", return_value=["127.0.0.1"]):
+            self.assertEqual(sdgen.nearby(), [{"host": "127.0.0.1", "name": "Example phone"}])
+            self.assertEqual(sdgen.phones(), [])             # connecting stays the user's decision
+            fake.app = "other"
+            self.assertEqual(sdgen.nearby(), [])
+            fake.app = "localdream"
+            sdgen.connect_lan("127.0.0.1")
+            self.assertEqual(sdgen.nearby(), [])             # already added
+            sdgen.remove_phone(sdgen.get_phone()["id"])
+            fake.__exit__()
+            self.assertEqual(sdgen.nearby(), [])             # nothing listens there
+
+    def test_nearby_offers_a_cable_phone_again_after_it_is_unplugged(self):
+        self.fake()
+        self.record(transport="usb", host="127.0.0.1", serialno="example-hardware")
+        with patch.object(sdgen, "_lan_hosts", return_value=["127.0.0.1"]):
+            self.assertEqual([p["host"] for p in sdgen.nearby()], ["127.0.0.1"])
+            sdgen.connect_lan("127.0.0.1")
+            self.assertEqual(sdgen.nearby(), [])
+        self.assertEqual([(p["transport"], p["host"]) for p in sdgen.phones()], [("lan", "127.0.0.1")])   # same record
+
+    def test_nearby_does_not_follow_a_redirect(self):
+        fake, other = self.fake(), FakeLD()
+        with other:
+            fake.control_redirect = other.bases[0] + "/info"
+            with patch.object(sdgen, "_lan_hosts", return_value=["127.0.0.1"]):
+                self.assertEqual(sdgen.nearby(), [])
+        self.assertEqual(other.requests, [])
+
+    def test_nearby_asks_only_private_networks(self):
+        with patch.object(sdgen.socket, "gethostbyname_ex", return_value=("", [], [
+                "127.0.0.1", "192.168.7.4", "10.1.2.3", "100.64.0.9", "203.0.113.5"])), \
+                patch.object(sdgen.socket, "socket", side_effect=OSError):
+            hosts = sdgen._lan_hosts()
+        self.assertEqual(len(hosts), 2 * 253)
+        self.assertEqual({h.rsplit(".", 1)[0] for h in hosts}, {"192.168.7", "10.1.2"})
+        self.assertFalse({"192.168.7.4", "10.1.2.3"} & set(hosts))
+
+    def test_wireless_adb_phone_connects_with_host_mode_off(self):
+        self.set_adb(devices={"192.0.2.50:37000": "device", "192.0.2.51:37000": "device"}, installed=["192.0.2.50:37000"],
+                     props={"192.0.2.50:37000": {"ro.serialno": "example-hardware", "ro.product.model": "Example phone"}},
+                     wifi={"192.0.2.50:37000": "192.0.2.50", "192.0.2.51:37000": "192.0.2.51"})
+        off = sdgen.PhoneError("connection_refused")
+        with patch.object(sdgen, "_lan_hosts", return_value=[]), patch.object(sdgen, "add_lan", side_effect=off), \
+                patch.object(sdgen, "open_host_mode") as opened:
+            self.assertEqual(sdgen.nearby(), [{"host": "192.0.2.50", "name": "Example phone"}])   # the other has no Local Dream
+            self.code("connection_refused", sdgen.connect_lan, "192.0.2.99")
+            opened.assert_not_called()
+            phone = sdgen.connect_lan("192.0.2.50")
+            self.assertEqual(sdgen.nearby(), [])
+        opened.assert_called_once_with(phone)
+        self.assertEqual((phone["transport"], phone["host"], phone["serialno"]), ("lan", "192.0.2.50", "example-hardware"))
+
+    def test_without_adb_the_search_works_and_a_failure_keeps_its_reason(self):
+        self.fake()
+        with patch.dict(os.environ, {"LDPC_NO_ADB": "1"}):
+            with patch.object(sdgen, "_lan_hosts", return_value=["127.0.0.1"]):
+                self.assertEqual(len(sdgen.nearby()), 1)
+            with patch.object(sdgen, "add_lan", side_effect=sdgen.PhoneError("timeout")):
+                self.code("timeout", sdgen.connect_lan, "192.0.2.50")
 
     def test_usb_discovery_connection_and_catalog_with_wifi_saved(self):
         fake = self.fake()

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.0 — December 2026
+
+- The page finds the phone by itself, on the same Wi-Fi or on the cable, and connects it
+  with one click. Typing the IP address is only needed on networks that block the search.
+
+- A phone already reached by adb is connected even with host mode off: the program opens
+  host mode on it.
+
+- On Windows the page opens in a window of its own, in your default browser when that is
+  Edge, Chrome or Brave and in Edge otherwise. Elsewhere it opens in a browser tab.
+
+- Closing the page now stops the program too. It kept running until **Quit** was used. An
+  image that is being made is finished and saved first.
+
+- **Cancel** frees the page at once, also while the phone is still being reached.
+
+- **Refresh** beside Model updates every phone that answers. Another phone or the USB
+  connection with a problem kept the old list on screen.
+
+- One faulty USB device no longer stops other phones from being added.
+
+- With two phones, opening the page while the last one used is off no longer replaces
+  its negative prompt, seed and settings with the defaults of the other. If it comes
+  back before you change anything, the page returns to it.
+
+- A full disk, or a folder that cannot be written to, is reported as a problem saving on
+  this computer, not as a problem with the phone or the settings.
+
+- The command in the installed assistant skill also works in Git Bash on Windows.
+
 ## 0.2.0 — December 2026
 
 - **Cancel** stops the image being made and frees the page, even when the phone no

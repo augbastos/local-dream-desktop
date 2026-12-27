@@ -15,25 +15,27 @@ _Unofficial companion for Local Dream — your phone runs the model, your PC kee
 
 ## About this Repo
 
-Use Local Dream's host mode from your computer's browser to generate images,
+Use Local Dream's host mode from your computer to generate images,
 paint masks and save pictures with their settings.
 Unofficial companion, not affiliated with [Local Dream](https://github.com/xororz/local-dream).
 
 ## Status
 
-Version 0.2.0 adds Cancel, settings that survive a reload and large photos (see the
-[changelog](CHANGELOG.md)).
+Version 0.3.0 finds the phone by itself, opens in its own window on Windows and stops when
+that window is closed (see the [changelog](CHANGELOG.md)).
 
 - Tested in 0.1.0: official app **3.0.0-alpha.5**, Wi-Fi, text-to-image and SD1.5 NPU
   inpainting with the packaged Windows build.
-- The changes in 0.2.0 were tested with a simulated phone only.
+- The changes in 0.2.0 and 0.3.0 were tested with a simulated phone. On a real phone, only
+  finding it through wireless debugging was checked; connecting it with the new button was not.
 - Reference editing and DiT masks remain untested with the official app.
 - USB, macOS and Linux with a real phone are untested.
 - A Linux portable build has automated CI checks only.
 
 ## What it does
 
-- Opens a local web page that drives Local Dream's host mode on your phone, over Wi-Fi or USB.
+- Opens a local page, in its own window on Windows and in a browser tab elsewhere, that drives
+  Local Dream's host mode on your phone over Wi-Fi or USB.
 - Text-to-image, image-to-image, an inpainting mask brush and reference editing for compatible models.
 - The page shrinks large photos before sending them and has a **Cancel** button for a
   running image.
@@ -71,8 +73,8 @@ sh local-dream-desktop.sh
 ## Use
 
 1. On the phone, open **Local Dream → ⋮ More → Device link → Enter host mode**.
-2. In the page, choose **Connect over Wi-Fi**, type the IP shown on the phone and select
-   **Connect**; or use [USB](docs/user-guide.md#usb).
+2. The page finds the phone on the same Wi-Fi: select **Connect** beside its name; or use
+   [USB](docs/user-guide.md#usb).
 3. Pick a model, write a prompt and select **Generate**. Keep host mode running.
 
 Use **Quit Local Dream Desktop** to stop it; images are saved in `~/LocalDreamDesktop`.

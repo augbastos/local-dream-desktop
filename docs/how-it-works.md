@@ -264,9 +264,20 @@ forwards and whether ports are bindable.
 Only this application's owned forwards
 are removed when a phone is removed. USB never falls back to LAN or enables Wi-Fi.
 
-The connection panel first asks the user to choose USB or Wi-Fi by IP and states
-that Local Dream and a downloaded model are required. Wireless debugging pairing
-is under **Advanced**.
+The connection panel lists the phones it can connect with one click. Typing an IP address
+and wireless debugging pairing are under **Phone not showing up?**.
+
+While the panel is open, the page calls POST `/api/nearby`: at once, 3 seconds after the
+answer, then one second later each time, up to every 30 seconds. It answers with `host` and `name` for:
+
+- hosts that answer as Local Dream on port 8808. The official app does not announce its
+  host mode, so each other address in this computer's private networks (10/8, 172.16/12,
+  192.168/16, each taken as a /24) gets one connection attempt to that port only;
+- phones with Local Dream installed that adb already reaches without a cable.
+
+Searching never adds a phone. The official app has no authentication, so on a shared
+network the phone found may be someone else's: the user picks it. **Connect** sends POST
+`/api/phones/add_lan`, which opens host mode first when it is off and adb reaches the phone.
 
 Status reports `adb_available`; when false, USB setup links
 to Android Platform-Tools and explains that Wi-Fi by IP still works. Each phone
@@ -282,7 +293,8 @@ It probes existing USB endpoints without listing forwards, creating them or writ
 
 The background watcher polls every 4 seconds while a page has polled in the last
 30 seconds, otherwise every 30 seconds. A newly authorized USB phone triggers a
-separate connect operation to adopt it, prepare its forwards and cache models.
+separate connect operation to adopt it, prepare its forwards and cache models. One that
+cannot be added is tried again after a minute, or when another phone is plugged in.
 
 Removing a USB phone stores its hardware serial in `phones.json`'s
 `ignored_serials` list. Automatic adoption skips these serials, including when
@@ -319,8 +331,8 @@ discovery.
 
 Wireless debugging pairing uses `adb pair`, then `adb connect` to an explicit
 connection address or an mDNS `_adb-tls-connect` result for that IP. The pairing
-port and connection port are different. There is no port scanning or automatic
-conversion to unencrypted adb-over-TCP.
+port and connection port are different. adb ports are never scanned, and there is no
+automatic conversion to unencrypted adb-over-TCP.
 
 Opening host mode through adb can navigate the app's device-link screen.
 The screen-navigation path wakes the screen and dismisses a swipe keyguard.
@@ -357,9 +369,14 @@ reconnection and reconciles the job's current status without resending generatio
 The page offers **Quit Local Dream Desktop** only when `/api/status` advertises
 `capabilities.quit: true`. It posts to `/api/quit`; a busy response offers **Quit after this
 image** (`after_job: true`) or **Cancel**. An acknowledged quit stops page polling
-once the server stops; an idle quit shows the final close-tab message immediately.
+once the server stops; an idle quit closes the window, or shows a final message in a tab
+that the browser does not let the page close.
 
-Closing the tab leaves the server running.
+Each page tells `/api/page` when it opens and, on `pagehide`, when it closes. Once the last
+one has closed, the server waits 10 seconds, so that a reload or a new launch finds it,
+then for a running job, and stops. A browser that crashes sends nothing, nor does a tab that
+is closed while the browser has it asleep, and the server keeps running until **Quit**. So
+does one started with `--no-browser`.
 
 | Quit request | Response or effect |
 |---|---|
@@ -479,7 +496,7 @@ the configured output folder. Keep the whole extracted folder together.
 
 | Automation option | Effect |
 |---|---|
-| `LDPC_NO_BROWSER=1` / `--no-browser` | Suppress browser opening |
+| `LDPC_NO_BROWSER=1` / `--no-browser` | Do not open the page, and keep running when it is closed |
 | `LDPC_NO_DIALOG=1` | Suppress native startup error dialogs for automation |
 
 Startup errors include the log path; a windowed Windows launch uses a native
