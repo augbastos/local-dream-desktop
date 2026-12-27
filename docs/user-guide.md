@@ -43,10 +43,16 @@ Then run the shell launcher. No macOS CI job is enabled.
 
 1. Put the phone and computer on the same Wi-Fi.
 2. On the phone, open **Local Dream → ⋮ More → Device link → Enter host mode**.
-3. In the desktop page, choose **Connect over Wi-Fi**.
-4. Type the IP shown on the phone and select **Connect**.
+3. The desktop page finds the phone within seconds. Select **Connect** beside its name.
 
-No extra software is needed for this connection.
+No extra software is needed for this connection. Later, entering host mode on the phone
+is enough: this computer reconnects by itself.
+
+If the phone does not show up, open **Phone not showing up?** and type the IP shown on
+the phone. Some networks (guest Wi-Fi, some VPNs) do not let devices see each other.
+
+A phone already connected to this computer by wireless debugging shows up even with host
+mode off: **Connect** opens host mode for you, if the phone is unlocked.
 
 ### USB
 
@@ -54,10 +60,11 @@ No extra software is needed for this connection.
    and put `adb` on your PATH.
 2. Enable **USB debugging** in the phone's developer options.
 3. Plug in the cable and allow this computer on the phone.
-4. Enter host mode through **Local Dream → ⋮ More → Device link → Enter host mode**.
+4. The phone shows up in the page. Select **Connect**: it opens host mode for you, if the
+   phone is unlocked.
 
-The desktop finds authorized USB phones automatically; **Find it** searches again
-and can restore a phone you removed. USB has automated tests only and has not
+After the first time, plugging in the cable is enough. **Find it**, under **Phone not
+showing up?**, searches again and can restore a phone you removed. USB has automated tests only and has not
 been tested on real hardware.
 
 Keep host mode running while generating. Use **Refresh** beside Model after

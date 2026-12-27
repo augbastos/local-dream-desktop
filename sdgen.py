@@ -21,6 +21,7 @@ import math
 import os
 import re
 import secrets
+import selectors
 import shutil
 import socket
 import struct
@@ -687,6 +688,22 @@ def add_lan(host: str, name: str | None = None) -> dict:
     return _remember_lan(host, name or info.get("device"), CONTROL_PORT)
 
 
+def connect_lan(host: str, name: str | None = None) -> dict:
+    """Add the phone at this address. If adb already reaches it, start its host mode first when needed."""
+    try:
+        return add_lan(host, name)
+    except PhoneError as e:
+        serial = None
+        if e.code in ("connection_refused", "timeout", "unreachable"):
+            with suppress(PhoneError):               # without adb the first failure is the answer
+                serial = next((s for s, ip in _wireless().items() if ip == host), None)
+        if serial is None:
+            raise
+    phone = _adopt(serial, "lan", host=host, switch=True)
+    open_host_mode(phone)
+    return phone
+
+
 def _remember_lan(host: str, name: str | None, port: int) -> dict:
     with _registry() as data:
         lst = data["phones"]
@@ -764,6 +781,78 @@ def connect_usb(*, include_ignored=False) -> list[str]:
     if failed and not done:
         raise failed[0]
     return done
+
+
+# --- phones nearby -------------------------------------------------------------------------------
+# The official app does not announce itself, but its host mode always listens on CONTROL_PORT.
+PRIVATE_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+
+
+def _lan_hosts() -> list[str]:
+    """Every other address on this computer's private networks."""
+    own = set()
+    with suppress(OSError):
+        own.update(socket.gethostbyname_ex(socket.gethostname())[2])
+    with suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.0.2.1", 9))                  # sends nothing; tells which address leads out
+        own.add(s.getsockname()[0])
+    # shortcut: takes every network as a /24, read the real mask if phones on larger networks are missed
+    nets = {ipaddress.ip_network(f"{ip}/24", strict=False) for ip in own
+            if any(ipaddress.ip_address(ip) in net for net in PRIVATE_NETS)}
+    return [str(ip) for net in sorted(nets) for ip in net.hosts() if str(ip) not in own]
+
+
+def _listening(hosts: list[str], timeout=0.8) -> list[str]:
+    """Which of these addresses accept a connection on the host-mode port, asking 128 at a time."""
+    found = []
+    for start in range(0, len(hosts), 128):          # macOS allows 256 open files, Windows selects 512
+        end = time.monotonic() + timeout
+        with selectors.DefaultSelector() as waiting:
+            try:
+                for host in hosts[start:start + 128]:
+                    s = socket.socket()
+                    waiting.register(s, selectors.EVENT_WRITE, host)
+                    s.setblocking(False)
+                    s.connect_ex((host, CONTROL_PORT))
+                while waiting.get_map() and (left := end - time.monotonic()) > 0:
+                    for key, _ in waiting.select(left):
+                        if key.fileobj.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
+                            found.append(key.data)
+                        waiting.unregister(key.fileobj)
+                        key.fileobj.close()
+            finally:
+                for key in list(waiting.get_map().values()):
+                    key.fileobj.close()
+    return found
+
+
+def _wireless() -> dict[str, str]:
+    """Phones with Local Dream that adb already reaches without a cable: serial -> Wi-Fi address."""
+    out = {}
+    for serial, state in _devices(timeout=5).items():
+        if state == "device" and not _is_usb(serial):
+            with suppress(PhoneError):
+                if "package:" in _adb_raw("-s", serial, "shell", "pm", "path", PKG) and (ip := _wifi_ip(serial)):
+                    out[serial] = ip
+    return out
+
+
+def nearby() -> list[dict]:
+    """Phones that can be added with one click. Finds only; adding one stays the user's decision."""
+    known = {p.get("host") for p in phones()}
+    out = []
+    for host in _listening([h for h in _lan_hosts() if h not in known]):
+        with suppress(PhoneError):
+            info = Api(_host_url(host, CONTROL_PORT), _host_url(host, GEN_PORT), trusted=False).info(timeout=1.5)
+            if info.get("app") == "localdream":
+                out.append({"host": host, "name": str(info.get("device") or "Android")[:60]})
+    seen = known | {p["host"] for p in out}
+    with suppress(PhoneError):                       # a stuck adb must not hide the phones on Wi-Fi
+        for serial, host in _wireless().items():
+            if host not in seen:
+                out.append({"host": host, "name": _prop(serial, "ro.product.marketname")
+                            or _prop(serial, "ro.product.model") or "Android"})
+    return out
 
 
 MDNS_SERVICE = "_localdream._tcp.local"

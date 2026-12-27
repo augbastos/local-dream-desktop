@@ -102,6 +102,10 @@
   .way h4 { margin: 0 0 8px; font-size: 16px; font-weight: 500; }
   .way ol { margin: 0; padding-left: 20px; color: var(--on-soft); font-size: 14px; line-height: 1.5; }
   .way li { margin-bottom: 6px; }
+  .way h4:not(:first-of-type) { margin-top: 18px; }
+  .near { margin: 16px 0 14px; }
+  .near p { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; font-size: 16px; }
+  .near p + p { margin-top: 10px; }
   .note { font-size: 13.5px; margin: 10px 0 0; color: var(--on-soft); }
   .note.live { color: var(--gold); }
   .pairf { display: grid; gap: 10px; margin-top: 10px; }
@@ -311,7 +315,7 @@ const I18N = {
     busy: "The phone is busy, try again in a moment.", empty_prompt: "Write a prompt first.", offline: "The local server stopped. Open “Local Dream Desktop” again.",
     failed: "Generation failed", no_adb: "ADB is unavailable. Install Android Platform Tools for USB or wireless debugging; Wi-Fi by IP works without ADB.", imp: "Import",
     del: "Delete", del_sure: "Delete?", c_title: "Connect your phone",
-    c_sub: "Set up once per phone. After that, start host mode on the phone and this PC reconnects.", c_usb: "With a USB cable",
+    c_sub: "Use the same Wi-Fi as this PC, or a USB cable. The phone appears here by itself.", c_usb: "USB cable: set up once",
     c_dev: "On the phone, turn on Developer options: Settings → About phone → tap Build number 7 times (Xiaomi: OS version).", c_usb2: "Settings → Developer options → turn on USB debugging.", c_usb3: "Plug the phone into this PC and tap Allow on the phone.",
     c_usb_auto: "This PC adopts authorized USB phones automatically. Keep the cable plugged in for USB generation.", c_allow: "Phone plugged in: tap Allow on the phone screen (tick “Always allow”).", c_wifi: "Same Wi-Fi by IP",
     c_wifi2: "Developer options → Wireless debugging → Pair device with pairing code.", c_wifi3: "Type here what the phone shows:", c_addr: "IP address & port",
@@ -365,7 +369,7 @@ const I18N = {
     busy: "O celular está ocupado, tente de novo em instantes.", empty_prompt: "Escreva um prompt primeiro.", offline: "O servidor local parou. Abra o “Local Dream Desktop” de novo.",
     failed: "A geração falhou", no_adb: "ADB indisponível. Instale Android Platform Tools para USB ou depuração sem fio; Wi-Fi por IP funciona sem ADB.", imp: "Importar",
     del: "Apagar", del_sure: "Apagar?", c_title: "Conecte seu celular",
-    c_sub: "Configure uma vez por celular. Depois, inicie o modo Host no celular e este PC reconecta.", c_usb: "Com cabo USB",
+    c_sub: "Use o mesmo Wi-Fi deste PC ou um cabo USB. O celular aparece aqui sozinho.", c_usb: "Cabo USB: preparar uma vez",
     c_dev: "No celular, ative as Opções do desenvolvedor: Configurações → Sobre o telefone → toque 7 vezes em Número da versão (Xiaomi: Versão do SO).", c_usb2: "Configurações → Opções do desenvolvedor → ative a Depuração USB.", c_usb3: "Ligue o celular neste PC pelo cabo e toque em Permitir no celular.",
     c_usb_auto: "O PC adota celulares USB autorizados automaticamente. Mantenha o cabo conectado para gerar por USB.", c_allow: "Celular conectado: toque em Permitir na tela do celular (marque “Sempre permitir”).", c_wifi: "Mesmo Wi-Fi por IP",
     c_wifi2: "Opções do desenvolvedor → Depuração sem fio → Parear o dispositivo com um código de pareamento.", c_wifi3: "Digite aqui o que o celular mostra:", c_addr: "Endereço IP e porta",
@@ -419,7 +423,7 @@ const I18N = {
     busy: "El móvil está ocupado, inténtalo de nuevo en un momento.", empty_prompt: "Escribe un prompt primero.", offline: "El servidor local se detuvo. Abre “Local Dream Desktop” de nuevo.",
     failed: "La generación falló", no_adb: "ADB no está disponible. Instala Android Platform Tools para USB o depuración inalámbrica; Wi-Fi por IP funciona sin ADB.", imp: "Importar",
     del: "Borrar", del_sure: "¿Borrar?", c_title: "Conecta tu móvil",
-    c_sub: "Configura una vez por móvil. Después, inicia el modo host en el móvil y este PC se reconecta.", c_usb: "Con cable USB",
+    c_sub: "Usa la misma Wi-Fi que este PC o un cable USB. El móvil aparece aquí solo.", c_usb: "Cable USB: preparar una vez",
     c_dev: "En el móvil, activa las Opciones de desarrollador: Ajustes → Información del teléfono → toca 7 veces Número de compilación (Xiaomi: Versión del SO).", c_usb2: "Ajustes → Opciones de desarrollador → activa la Depuración USB.", c_usb3: "Conecta el móvil a este PC y toca Permitir en el móvil.",
     c_usb_auto: "El PC incorpora los móviles USB autorizados automáticamente. Mantén el cable conectado para generar por USB.", c_allow: "Móvil conectado: toca Permitir en la pantalla del móvil (marca “Permitir siempre”).", c_wifi: "Misma Wi-Fi por IP",
     c_wifi2: "Opciones de desarrollador → Depuración inalámbrica → Vincular dispositivo con código de vinculación.", c_wifi3: "Escribe aquí lo que muestra el móvil:", c_addr: "Dirección IP y puerto",
@@ -473,7 +477,7 @@ const I18N = {
     busy: "手机正忙，请稍后再试。", empty_prompt: "请先输入提示词。", offline: "本地服务已停止，请重新打开 “Local Dream Desktop”。",
     failed: "生成失败", no_adb: "ADB 不可用。USB 或无线调试需要安装 Android Platform Tools；通过 IP 连接 Wi-Fi 无需 ADB。", imp: "导入",
     del: "删除", del_sure: "确认删除？", c_title: "连接你的手机",
-    c_sub: "每部手机设置一次。之后，在手机上启动受控模式，此电脑就会重新连接。", c_usb: "用 USB 数据线",
+    c_sub: "请使用与此电脑相同的 Wi-Fi，或 USB 数据线。手机会自动显示在这里。", c_usb: "USB 数据线：只需设置一次",
     c_dev: "在手机上打开开发者选项：设置 → 关于手机 → 连续点按“版本号”7 次（小米：OS 版本）。", c_usb2: "设置 → 开发者选项 → 打开 USB 调试。", c_usb3: "用数据线把手机连到这台电脑，并在手机上点“允许”。",
     c_usb_auto: "电脑会自动添加已授权的 USB 手机。通过 USB 生成时请保持数据线连接。", c_allow: "手机已插上：请在手机屏幕上点“允许”（勾选“始终允许”）。", c_wifi: "同一 Wi-Fi，通过 IP 连接",
     c_wifi2: "开发者选项 → 无线调试 → 使用配对码配对设备。", c_wifi3: "在这里输入手机上显示的内容：", c_addr: "IP 地址和端口",
@@ -527,7 +531,7 @@ const I18N = {
     busy: "スマホが処理中です。しばらくしてから、もう一度お試しください。", empty_prompt: "先にプロンプトを入力してください。", offline: "ローカルサーバーが停止しました。「Local Dream Desktop」をもう一度開いてください。",
     failed: "生成に失敗しました", no_adb: "ADB が見つかりません。USB 接続やワイヤレス デバッグには Android Platform Tools が必要です。Wi-Fi での IP 接続は ADB なしで使えます。", imp: "読み込む",
     del: "削除", del_sure: "削除する？", c_title: "スマホを接続",
-    c_sub: "スマホごとに一度設定してください。その後はスマホでホストモードを開始すると、この PC が再接続します。", c_usb: "USB ケーブルで",
+    c_sub: "この PC と同じ Wi-Fi か USB ケーブルを使います。スマホは自動でここに表示されます。", c_usb: "USB ケーブル：最初の設定",
     c_dev: "スマホで開発者向けオプションをオンにします：設定 → デバイス情報 → ビルド番号を 7 回タップ（Xiaomi の場合は OS バージョン）。", c_usb2: "設定 → 開発者向けオプション → USB デバッグをオンにします。", c_usb3: "スマホをこの PC にケーブルでつなぎ、スマホで「許可」をタップします。",
     c_usb_auto: "USB デバッグが許可されたスマホは自動で登録されます。USB で生成する間はケーブルを接続したままにしてください。", c_allow: "スマホが接続されています：スマホの画面で「許可」をタップします（「このパソコンからは常に許可する」にチェック）。", c_wifi: "同じ Wi-Fi で IP 接続",
     c_wifi2: "開発者向けオプション → ワイヤレス デバッグ → ペア設定コードによるデバイスのペア設定。", c_wifi3: "スマホに表示された内容をここに入力：", c_addr: "IP アドレスとポート",
@@ -676,7 +680,7 @@ const EDIT_COPY = {
 for (const language of Object.keys(DIAG_COPY)) Object.assign(I18N[language], DIAG_COPY[language], EDIT_COPY[language]);
 const CONNECTION_COPY = {
   en: { stop_model: "Unload model", unload_hint: "Free the phone's memory between images.", remove_confirm: "Remove this phone from this PC? Your images and history will be kept.",
-    c_required: "First, install Local Dream on the phone and download a model in the app.", c_choose_usb: "Connect with a USB cable", c_choose_wifi: "Connect over Wi-Fi", c_advanced: "Advanced",
+    c_required: "First, install Local Dream on the phone and download a model in the app.", c_look: "Looking for your phone…", c_missing: "Phone not showing up?",
     c_host_path: "On the phone: Local Dream → ⋮ More → Device link → Enter host mode", c_ip_step: "Type the IP address shown on the phone.",
     c_no_adb: "USB needs Android Platform-Tools. Wi-Fi by IP works without it.", c_tools: "Get Android Platform-Tools",
     connection_refused: "Nothing answered at that address. Check that host mode is on and the IP matches the one shown on the phone.", unreachable: "Couldn't reach that address. Check the IP and that both devices are on the same Wi-Fi.", timeout: "Couldn't reach that address in time. Check the IP and that both devices are on the same Wi-Fi.",
@@ -686,7 +690,7 @@ const CONNECTION_COPY = {
     image_limit: "Choose a PNG, JPEG or WebP image.", open_image: "Open image",
     quit: "Quit Local Dream Desktop", quit_busy: "An image is still running.", quit_after: "Quit after this image", quit_cancel: "Cancel", quit_wait: "Local Dream Desktop will quit after this image.", stopped: "Local Dream Desktop has stopped. You can close this tab." },
   pt: { stop_model: "Descarregar modelo", unload_hint: "Libera a memória do celular entre imagens.", remove_confirm: "Remover este celular deste PC? Suas imagens e seu histórico serão mantidos.",
-    c_required: "Primeiro, instale o Local Dream no celular e baixe um modelo no aplicativo.", c_choose_usb: "Conectar com cabo USB", c_choose_wifi: "Conectar por Wi-Fi", c_advanced: "Avançado",
+    c_required: "Primeiro, instale o Local Dream no celular e baixe um modelo no aplicativo.", c_look: "Procurando seu celular…", c_missing: "O celular não aparece?",
     c_host_path: "No celular: Local Dream → ⋮ More → Device link → Enter host mode", c_ip_step: "Digite o endereço IP mostrado no celular.",
     c_no_adb: "USB precisa do Android Platform-Tools. Wi-Fi por IP funciona sem ele.", c_tools: "Obter Android Platform-Tools",
     connection_refused: "Nada respondeu nesse endereço. Confira se o modo host está ativo e se o IP é o mostrado no celular.", unreachable: "Não foi possível acessar esse endereço. Confira o IP e se os dois dispositivos estão no mesmo Wi-Fi.", timeout: "Esse endereço não respondeu a tempo. Confira o IP e se os dois dispositivos estão no mesmo Wi-Fi.",
@@ -696,7 +700,7 @@ const CONNECTION_COPY = {
     image_limit: "Escolha uma imagem PNG, JPEG ou WebP.", open_image: "Abrir imagem",
     quit: "Sair do Local Dream Desktop", quit_busy: "Uma imagem ainda está sendo gerada.", quit_after: "Sair após esta imagem", quit_cancel: "Cancelar", quit_wait: "O Local Dream Desktop encerrará após esta imagem.", stopped: "O Local Dream Desktop foi encerrado. Você pode fechar esta aba." },
   es: { stop_model: "Descargar modelo de la memoria", unload_hint: "Libera la memoria del móvil entre imágenes.", remove_confirm: "¿Quitar este móvil de este PC? Se conservarán tus imágenes y tu historial.",
-    c_required: "Primero instala Local Dream en el móvil y descarga un modelo en la aplicación.", c_choose_usb: "Conectar con un cable USB", c_choose_wifi: "Conectar por Wi-Fi", c_advanced: "Avanzado",
+    c_required: "Primero instala Local Dream en el móvil y descarga un modelo en la aplicación.", c_look: "Buscando tu móvil…", c_missing: "¿No aparece el móvil?",
     c_host_path: "En el móvil: Local Dream → ⋮ More → Device link → Enter host mode", c_ip_step: "Escribe la dirección IP que aparece en el móvil.",
     c_no_adb: "USB necesita Android Platform-Tools. Wi-Fi por IP funciona sin él.", c_tools: "Obtener Android Platform-Tools",
     connection_refused: "Nada respondió en esa dirección. Comprueba que el modo host esté activo y que el IP coincida con el del móvil.", unreachable: "No se pudo acceder a esa dirección. Comprueba el IP y que ambos dispositivos estén en la misma Wi-Fi.", timeout: "Esa dirección no respondió a tiempo. Comprueba el IP y que ambos dispositivos estén en la misma Wi-Fi.",
@@ -706,7 +710,7 @@ const CONNECTION_COPY = {
     image_limit: "Elige una imagen PNG, JPEG o WebP.", open_image: "Abrir imagen",
     quit: "Salir de Local Dream Desktop", quit_busy: "Todavía se está generando una imagen.", quit_after: "Salir después de esta imagen", quit_cancel: "Cancelar", quit_wait: "Local Dream Desktop se cerrará después de esta imagen.", stopped: "Local Dream Desktop se ha cerrado. Puedes cerrar esta pestaña." },
   zh: { stop_model: "卸载模型", unload_hint: "在生成图像之间释放手机内存。", remove_confirm: "从此电脑移除此手机？图像和历史记录将保留。",
-    c_required: "首先在手机上安装 Local Dream，并在应用中下载一个模型。", c_choose_usb: "使用 USB 数据线连接", c_choose_wifi: "通过 Wi-Fi 连接", c_advanced: "高级",
+    c_required: "首先在手机上安装 Local Dream，并在应用中下载一个模型。", c_look: "正在查找你的手机…", c_missing: "手机没有显示？",
     c_host_path: "在手机上：Local Dream → ⋮ 更多 → 设备互联 → 进入受控模式", c_ip_step: "输入手机上显示的 IP 地址。",
     c_no_adb: "USB 需要 Android Platform-Tools。通过 IP 的 Wi-Fi 连接无需此工具。", c_tools: "获取 Android Platform-Tools",
     connection_refused: "该地址没有响应。请确认受控模式已开启，且 IP 与手机显示的一致。", unreachable: "无法访问该地址。请检查 IP，并确认两台设备连接同一 Wi-Fi。", timeout: "该地址未及时响应。请检查 IP，并确认两台设备连接同一 Wi-Fi。",
@@ -716,7 +720,7 @@ const CONNECTION_COPY = {
     image_limit: "请选择 PNG、JPEG 或 WebP 图像。", open_image: "打开图像",
     quit: "退出 Local Dream Desktop", quit_busy: "仍在生成图像。", quit_after: "生成此图后退出", quit_cancel: "取消", quit_wait: "Local Dream Desktop 将在此图生成后退出。", stopped: "Local Dream Desktop 已停止。可以关闭此标签页。" },
   ja: { stop_model: "モデルをメモリから解放", unload_hint: "画像生成の合間にスマホのメモリを解放します。", remove_confirm: "この PC からスマホを削除しますか？画像と履歴は保持されます。",
-    c_required: "まずスマホに Local Dream をインストールし、アプリでモデルをダウンロードしてください。", c_choose_usb: "USB ケーブルで接続", c_choose_wifi: "Wi-Fi で接続", c_advanced: "詳細設定",
+    c_required: "まずスマホに Local Dream をインストールし、アプリでモデルをダウンロードしてください。", c_look: "スマホを探しています…", c_missing: "スマホが表示されない場合",
     c_host_path: "スマホで：Local Dream → ⋮ その他 → デバイス連携 → ホストモードを開始", c_ip_step: "スマホに表示された IP アドレスを入力してください。",
     c_no_adb: "USB には Android Platform-Tools が必要です。IP 指定の Wi-Fi 接続には不要です。", c_tools: "Android Platform-Tools を入手",
     connection_refused: "そのアドレスから応答がありません。ホストモードがオンで、IP がスマホの表示と一致するか確認してください。", unreachable: "そのアドレスに接続できません。IP と、両方の端末が同じ Wi-Fi に接続しているか確認してください。", timeout: "そのアドレスの応答がタイムアウトしました。IP と、両方の端末が同じ Wi-Fi に接続しているか確認してください。",
@@ -809,6 +813,7 @@ async function loadModels() {
 }
 const phoneState = (p) => phones.phones.find((x) => x.id === p.id)?.state || p.state || "unreachable";
 const available = (p) => !!p && phoneState(p) === "ready";
+const hostModeOff = (p) => ["no_host_mode", "connection_refused", "unreachable", "timeout"].includes(phoneState(p));
 const devices = () => catalog.filter(available);
 function pickPhone(p) {
   const last = (store.get("ld-model-" + p?.id) || "");
@@ -829,7 +834,7 @@ function renderDevices() {
   const actions = list.filter((p) => p.id === sel?.phone.id || !available(p)).map((p) => {
     const state = phoneState(p), disabled = waiting || requestPending || backendLost || quitting || stopped ? "disabled" : "";
     const button = (action, key) => `<button type="button" class="txtbtn" data-phone="${esc(p.id)}" data-action="${action}" ${disabled} ${action === "stop" ? `title="${esc(t("unload_hint"))}"` : ""} aria-label="${esc(t(key) + ' · ' + p.name)}">${esc(t(key))}</button>`;
-    return `<div><span>${esc(p.name)}</span> ${["no_host_mode", "connection_refused", "unreachable", "timeout"].includes(state) ? p.has_adb ? button("host_mode", "open_host") : `<small>${esc(t("c_host_path"))}</small>` : ""}
+    return `<div><span>${esc(p.name)}</span> ${hostModeOff(p) ? p.has_adb ? button("host_mode", "open_host") : `<small>${esc(t("c_host_path"))}</small>` : ""}
       ${state === "ready" ? button("stop", "stop_model") : ""}
       ${(p.transport === "usb" ? p.has_lan : p.has_usb) ? button("transport", p.transport === "usb" ? "switch_lan" : "switch_usb") : ""}${button("remove", "remove_phone")}</div>`;
   }).join("");
@@ -1340,8 +1345,32 @@ async function startPairing(epoch) {
   check();
 }
 
+/* phones one click away: found on the network, or already reached by adb */
+let nearby = [], nearbyTimer = null, nearbyEpoch = 0;
+function renderNearby() {
+  const box = $("nearby"); if (!box) return;
+  const row = (name, data) => `<p><span>${esc(name)}</span><button type="button" class="btn small" ${data}>${t("c_add")}</button></p>`;
+  const note = (key) => `<p class="note">${esc(t(key))}</p>`;
+  const rows = phones.phones.filter((p) => p.has_adb && hostModeOff(p)).map((p) => row(p.name, `data-phone="${esc(p.id)}"`))
+    .concat(nearby.filter((n) => !phones.phones.some((p) => p.host === n.host)).map((n) => row(n.name, `data-host="${esc(n.host)}"`)));
+  if (phones.usb_waiting === true) rows.push(note("c_allow"));
+  const markup = rows.join("") || note("c_look");
+  if (box._markup !== markup) { box.innerHTML = markup; box._markup = markup; }
+}
+async function searchNearby(epoch, tries = 0) {
+  if (!document.hidden) {
+    try {
+      const found = await post("/api/nearby");
+      if (epoch !== nearbyEpoch) return;
+      nearby = found; renderNearby();
+    } catch { /* the next search tries again; the status poll reports a lost connection */ }
+  }
+  if (epoch === nearbyEpoch) nearbyTimer = setTimeout(() => searchNearby(epoch, tries + 1), Math.min(3000 + 1000 * tries, 30000));
+}
+
 function renderStage() {
   clearTimeout(pairingTimer); const epoch = ++pairingEpoch;
+  clearTimeout(nearbyTimer); const search = ++nearbyEpoch;
   const box = $("stage");
   if (stopped || backendLost || view.kind === "quit_busy") {
     box.innerHTML = `<div class="empty" role="status"><h3>${esc(t(stopped ? "stopped" : backendLost ? "backend_lost" : "quit_busy"))}</h3>
@@ -1357,25 +1386,26 @@ function renderStage() {
   } else if (view.kind === "connect") {
     const pairing = offerPairing();
     box.innerHTML = `<div class="connect">
-      <h3>${t("c_title")}</h3><p class="muted">${t("c_required")}</p><p class="muted">${t("c_sub")}</p>
-      ${view.connection !== "wifi" ? '<p class="err" id="cerr" hidden></p>' : ""}
+      <h3>${t("c_title")}</h3><p class="muted">${t("c_required")}</p>
+      <p class="first">${esc(t("c_host_path"))}</p><p class="note">${t("c_sub")}</p>
+      <div class="way near" id="nearby" aria-live="polite"></div>
+      <p class="err" id="cerr" role="alert" hidden></p>
       ${pairing ? `<details class="way" id="desktoppair" open><summary>${t("c_scan")}</summary>
         <p class="note">${t("c_scan_hint")}</p><div class="qr" id="pairqr" role="img"></div>
         <p class="note" id="pairnote" role="status" aria-live="polite">${t("c_searching")}</p></details>` : ""}
       <div class="ways">
-        <div class="actions"><button type="button" class="btn small ghost" id="chooseusb" aria-pressed="${view.connection === "usb"}">${t("c_choose_usb")}</button><button type="button" class="btn small ghost" id="choosewifi" aria-pressed="${view.connection === "wifi"}">${t("c_choose_wifi")}</button></div>
-        <section class="way" ${view.connection !== "usb" ? "hidden" : ""}><h4>${t("c_usb")}</h4>
+        <details class="way"><summary>${t("c_usb")}</summary>
           <p class="note">${t("c_dev")}</p>
-          <ol><li>${t("c_usb2")}</li><li>${t("c_usb3")}</li><li>${esc(t("c_host_path"))}</li></ol>
-          <p class="note" id="usbnote"></p></section>
-        <section class="way" ${view.connection !== "wifi" ? "hidden" : ""}><h4>${t("c_wifi")}</h4>
-          <ol><li>${esc(t("c_host_path"))}</li><li>${t("c_ip_step")}</li></ol>
+          <ol><li>${t("c_usb2")}</li><li>${t("c_usb3")}</li></ol>
+          <p class="note" id="usbnote"></p></details>
+        <details class="way" ${view.host ? "open" : ""}><summary>${t("c_missing")}</summary><h4>${t("c_wifi")}</h4>
+          <p class="note">${t("c_ip_step")}</p>
           <form id="lanf" class="pairf">
             <label>${t("c_host")}<input id="lhost" placeholder="192.0.2.50" autocomplete="off" aria-describedby="cerr" required></label>
-            ${view.connection === "wifi" ? '<p class="err" id="cerr" role="alert" hidden></p>' : ""}
             <button class="btn small">${t("c_add")}</button>
-          </form></section>
-        <details class="way"><summary>${t("c_advanced")}</summary><h4>${t("c_wireless")}</h4>
+          </form>
+          <p class="note">${t("c_before")} <button type="button" class="txtbtn" id="findbtn">${t("c_find")}</button></p>
+          <h4>${t("c_wireless")}</h4>
           <p class="note">${t("c_wireless_hint")}</p>
           <p class="note">${t("c_dev")}</p>
           <ol><li>${t("c_wifi2")}</li><li>${t("c_wifi3")}</li></ol>
@@ -1385,13 +1415,16 @@ function renderStage() {
             <label>${t("c_connect_addr")}<input id="pconnect" placeholder="192.0.2.50:42123" autocomplete="off"></label>
             <button class="btn small">${t("c_pair")}</button>
           </form></details>
-      </div>
-      <p class="muted">${t("c_before")} <button type="button" class="txtbtn" id="findbtn">${t("c_find")}</button></p></div>`;
+      </div></div>`;
     if (view.err) { $("cerr").textContent = view.err; $("cerr").hidden = false; }
     $("lhost").value = view.host || "";
     $("lhost").oninput = () => { view.host = $("lhost").value; };
-    for (const choice of ["usb", "wifi"]) $("choose" + choice).onclick = () => { view.connection = choice; renderStage(); $("choose" + choice).focus(); };
-    renderUsbNote();
+    $("nearby").onclick = (ev) => {
+      const { phone, host } = ev.target.closest("button")?.dataset || {};
+      if (phone) return runAction("/api/host_mode", { phone_id: phone });
+      if (host) return runAction("/api/phones/add_lan", { host });
+    };
+    renderUsbNote(); renderNearby(); searchNearby(search);
     $("lanf").onsubmit = (ev) => { ev.preventDefault(); view.host = $("lhost").value; return runAction("/api/phones/add_lan", { host: view.host.trim() }); };
     $("pairf").onsubmit = (ev) => {
       ev.preventDefault(); const body = { address: $("paddr").value.trim(), code: $("pcode").value.trim() };
@@ -1435,8 +1468,8 @@ function renderStage() {
   }
 }
 
-// A connect panel that opened by itself closes when the phone returns, unless someone is using it.
-$("stage").onclick = $("stage").oninput = () => { delete view.auto; };
+// The connect panel closes when a phone gets ready, unless someone is typing in it.
+$("stage").oninput = () => { delete view.auto; };
 
 function renderUsbNote() {
   const note = $("usbnote"); if (!note) return;
@@ -1600,8 +1633,8 @@ async function pollStatus() {
     if (view.kind !== "image") view = { kind: "progress" };
     renderStage();
   } else if (!anyPhone() && view.kind === "empty") { view = { kind: "connect", auto: true }; renderStage(); }
-  else if (anyPhone() && view.auto) { view = { kind: "empty" }; renderStage(); }   // stays open only when asked for
-  renderUsbNote();
+  else if (anyPhone() && view.auto) { view = { kind: "empty" }; renderStage(); }
+  renderUsbNote(); renderNearby();
   renderDevices();
   if (recovered) renderStage();
 }
@@ -1612,7 +1645,7 @@ function renderStatus() {
       <button class="txtbtn" id="addphone">+ ${esc(t("add_phone"))}</button>${waiting && view.kind === "image" ? `<button class="txtbtn" id="showprogress">${esc(t("prog_title"))}</button>` : ""}${quitting ? `<span role="status">${esc(t("quit_wait"))}</span>` : ""}`;
   if ($("status")._markup === markup) return;
   $("status").innerHTML = markup; $("status")._markup = markup;
-  for (const id of ["phonebtn", "addphone"]) if ($(id)) $(id).onclick = () => { view = { kind: "connect" }; renderStage(); };
+  for (const id of ["phonebtn", "addphone"]) if ($(id)) $(id).onclick = () => { view = { kind: "connect", auto: !anyPhone() }; renderStage(); };
   if ($("showprogress")) $("showprogress").onclick = () => { view = { kind: "progress" }; renderStage(); renderStatus(); };
 }
 

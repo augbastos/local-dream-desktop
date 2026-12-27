@@ -16,6 +16,7 @@ let windowClosed = false;
 const statusContract = process.argv.includes("--status-contract");
 if (statusContract) customStatus = JSON.parse(fs.readFileSync(0, "utf8"));
 let lanFailure = false;
+let nearbyItems = [];
 function element() {
   return { value: "", textContent: "", innerHTML: "", hidden: false, disabled: false,
     dataset: {}, classList: { add() {}, remove() {}, contains() { return false; }, toggle() {} },
@@ -122,7 +123,8 @@ const context = vm.createContext({ console, URLSearchParams, navigator: { langua
     }
     if (String(url).startsWith("/api/memory") && memoryGate) await memoryGate;
     let data;
-    if (url === "/api/desktop-link") data = { url: "localdream://pair?t=" + "0".repeat(32) + "&n=Example" };
+    if (url === "/api/nearby") data = nearbyItems;
+    else if (url === "/api/desktop-link") data = { url: "localdream://pair?t=" + "0".repeat(32) + "&n=Example" };
     else if (url === "/api/gallery") data = galleryItems;
     else if (url === "/api/models") data = modelsFixture;
     else if (url === "/api/discover") data = paired ? [{ host: "192.0.2.50", phone_id: "example", state: "ready", desktop_link: { token_ok: true } }] : [];
@@ -175,7 +177,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   await tick();
   assert.equal(context.document.getElementById("desktoppair"), null);
   assert.ok(!elements.get("stage").innerHTML.includes(copy.en.c_scan));
-  assert.equal(requests.length, beforeUnknown);
+  assert.deepEqual(requests.slice(beforeUnknown).map((r) => r.url), ["/api/nearby"]);
   vm.runInContext('phones.phones = [{ id: "extension", features: { desktop_link: true } }]; renderStage();', context);
   await tick();
   assert.ok(elements.get("pairqr").innerHTML.includes("<svg"));
@@ -493,7 +495,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
     assert.equal(context.document.getElementById("desktoppair"), null);
     assert.equal(context.document.getElementById("pairqr"), null);
     assert.equal(context.document.getElementById("pairnote"), null);
-    assert.equal(requests.length, beforeOfficial);
+    assert.deepEqual(requests.slice(beforeOfficial).map((r) => r.url), ["/api/nearby"]);
     assert.ok(!elements.get("stage").innerHTML.includes(copy[language].c_scan));
     assert.ok(!elements.get("stage").innerHTML.includes(copy[language].c_scan_hint));
     assert.ok(elements.get("stage").innerHTML.includes('id="lanf"'));
@@ -517,7 +519,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   const beforeStateOnly = requests.length;
   await tick();
   assert.equal(context.document.getElementById("desktoppair"), null);
-  assert.equal(requests.length, beforeStateOnly);
+  assert.ok(!requests.slice(beforeStateOnly).some((r) => ["/api/desktop-link", "/api/discover"].includes(r.url)));
   // A discovered phone that accepts the token closes the panel with success.
   official = false; paired = true;
   await vm.runInContext("pollStatus()", context);
@@ -583,20 +585,39 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   await elements.get("modelrefresh").onclick();
   assert.ok(requests.slice(beforeRefresh).some((r) => r.url === "/api/connect" && r.method === "POST"));
   assert.ok(requests.slice(beforeRefresh).some((r) => r.url === "/api/models"));
-  // Onboarding starts with a choice; both sets of steps are hidden until chosen.
+  // Onboarding looks for the phone by itself; every phone found is one click away.
   vm.runInContext('waiting = requestPending = false; phones = { phones: [], adb_available: false }; view = { kind: "connect" }; renderStage();', context);
+  await tick();
   assert.ok(elements.get("stage").innerHTML.includes(copy.en.c_required));
-  assert.equal((elements.get("stage").innerHTML.match(/<section class="way" hidden>/g) || []).length, 2);
-  assert.ok(elements.get("stage").innerHTML.includes(`<summary>${copy.en.c_advanced}</summary>`));
-  elements.get("chooseusb").onclick();
-  assert.equal((elements.get("stage").innerHTML.match(/<section class="way" hidden>/g) || []).length, 1);
+  assert.ok(elements.get("nearby").innerHTML.includes(copy.en.c_look));
   assert.ok(elements.get("usbnote").innerHTML.includes(copy.en.c_no_adb));
   assert.ok(elements.get("usbnote").innerHTML.includes("https://developer.android.com/tools/releases/platform-tools"));
-  elements.get("choosewifi").onclick();
-  assert.equal(focusedElement, elements.get("choosewifi")); // the redrawn button keeps the keyboard focus
-  assert.equal(vm.runInContext("view.connection", context), "wifi");
+  assert.ok(elements.get("stage").innerHTML.includes(`<details class="way" ><summary>${copy.en.c_missing}</summary>`)); // typing an address is the fallback
+  nearbyItems = [{ host: "192.0.2.60", name: context.attack }];
+  vm.runInContext("renderStage()", context);
+  await tick();
+  assert.ok(elements.get("nearby").innerHTML.includes('data-host="192.0.2.60"'));
+  assert.ok(!elements.get("nearby").innerHTML.includes("<img src=x")); // the name comes from the network
+  const press = (dataset) => elements.get("nearby").onclick({ target: { closest: () => ({ dataset }) } });
+  await press({ host: "192.0.2.60" });
+  assert.deepEqual(requests.filter((r) => r.url === "/api/phones/add_lan").at(-1).body, { host: "192.0.2.60" });
+  // A phone reached by adb is offered with its host mode off; one already added is not offered twice.
+  vm.runInContext('waiting = requestPending = false; phones = { usb_waiting: true, phones: [{ id: "cable", name: "Cable", host: "192.0.2.60", state: "no_host_mode", has_adb: true }] }; view = { kind: "connect" }; renderStage();', context);
+  await tick();
+  assert.ok(elements.get("nearby").innerHTML.includes('data-phone="cable"'));
+  assert.ok(!elements.get("nearby").innerHTML.includes("data-host="));
+  assert.ok(elements.get("nearby").innerHTML.includes(copy.en.c_allow));
+  await press({ phone: "cable" });
+  assert.deepEqual(requests.filter((r) => r.url === "/api/host_mode").at(-1).body, { phone_id: "cable" });
+  // Leaving the panel stops the search.
+  vm.runInContext('waiting = requestPending = false; phones = { phones: [], adb_available: false }; view = { kind: "empty" }; renderStage();', context);
+  const beforeLeft = requests.length;
+  await tick();
+  assert.ok(!requests.slice(beforeLeft).some((r) => r.url === "/api/nearby"));
+  nearbyItems = [];
+  vm.runInContext('nearby = []; view = { kind: "connect" }; renderStage();', context);
   // Exercise both an immediate HTTP rejection and an accepted background connect
-  // that fails after a busy poll. Neither may discard the selected mode or IP.
+  // that fails after a busy poll. Neither may discard the typed IP.
   for (const immediate of [true, false]) {
     const host = "192.0.2.77";
     elements.get("lhost").value = host;
@@ -614,13 +635,11 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
       await vm.runInContext("pollStatus()", context);
     }
     assert.equal(vm.runInContext("view.kind", context), "connect");
-    assert.equal(vm.runInContext("view.connection", context), "wifi");
     assert.equal(vm.runInContext("view.host", context), host);
     assert.equal(elements.get("lhost").value, host);
     assert.equal(elements.get("cerr").hidden, false);
     assert.equal(elements.get("cerr").textContent, copy.en.timeout);
-    assert.equal((elements.get("stage").innerHTML.match(/<section class="way" hidden>/g) || []).length, 1);
-    assert.match(elements.get("stage").innerHTML, /<form id="lanf"[\s\S]*id="lhost"[\s\S]*id="cerr"[\s\S]*<\/form>/);
+    assert.ok(elements.get("stage").innerHTML.includes(`<details class="way" open><summary>${copy.en.c_missing}</summary>`));
     vm.runInContext("renderStage()", context);
     assert.equal(elements.get("lhost").value, host);
   }

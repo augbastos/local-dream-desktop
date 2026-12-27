@@ -72,8 +72,8 @@ sh local-dream-desktop.sh
 ## Use
 
 1. On the phone, open **Local Dream → ⋮ More → Device link → Enter host mode**.
-2. In the page, choose **Connect over Wi-Fi**, type the IP shown on the phone and select
-   **Connect**; or use [USB](docs/user-guide.md#usb).
+2. The page finds the phone on the same Wi-Fi: select **Connect** beside its name; or use
+   [USB](docs/user-guide.md#usb).
 3. Pick a model, write a prompt and select **Generate**. Keep host mode running.
 
 Use **Quit Local Dream Desktop** to stop it; images are saved in `~/LocalDreamDesktop`.

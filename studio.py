@@ -443,6 +443,8 @@ class Handler(BaseHTTPRequestHandler):
                 with state_lock:
                     st["phones"] = sdgen.phone_status()
                 return self.json([sdgen.public_phone(p) for p in found])
+            if self.path == "/api/nearby":
+                return self.json(sdgen.nearby())
             if self.path == "/api/tokenize":
                 try:
                     p = sdgen.get_phone(body.get("phone_id"))
@@ -504,7 +506,7 @@ class Handler(BaseHTTPRequestHandler):
 
                 def fn():
                     stage("connect")
-                    p = sdgen.add_lan(host, name)
+                    p = sdgen.connect_lan(host, name)
                     sdgen.list_models(p)
                     st["phones"] = sdgen.phone_status()
             elif self.path == "/api/phones/transport":

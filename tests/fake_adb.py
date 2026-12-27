@@ -52,6 +52,8 @@ def run(args, state):
                   "-a", "io.github.xororz.localdream.action.HOST_MODE_START"]:
         output = state.get("host_command", "Error type 3: Activity does not exist")
         code = state.get("host_command_code", 0)
+    elif args == ["shell", "pm", "path", "io.github.xororz.localdream"]:
+        output = "package:/data/app/example/base.apk" if serial in state.get("installed", []) else ""
     elif args == ["shell", "cat", "/proc/meminfo"]:
         output = state.get("meminfo", "")
     elif args[:2] == ["shell", "cat"]:

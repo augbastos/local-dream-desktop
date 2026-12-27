@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The page finds the phone by itself, on the same Wi-Fi or on the cable, and connects it
+  with one click. Typing the IP address is only needed on networks that block the search.
+
+- A phone already reached by adb is connected even with host mode off: the program opens
+  host mode on it.
+
 - On Windows the page opens in a window of its own, in your default browser when that is
   Edge, Chrome or Brave and in Edge otherwise. Elsewhere it opens in a browser tab.
 
