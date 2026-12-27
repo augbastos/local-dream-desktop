@@ -147,6 +147,7 @@ connection was over Wi-Fi, with adb not installed or unreachable.
 | TESTED | Packaged Windows build: closing the phone app shows manual host-mode steps with no adb action offered; reopening host mode reconnects automatically within seconds. Quit through `/api/quit` stops the desktop app. |
 | UNTESTED WITH THE OFFICIAL APP | FLUX.2 Klein reference editing with two references, and Z-Image Turbo inpainting masks. |
 | AUTOMATED ONLY | USB forwarding and reconnection (not tested on real hardware), multiple phones, CLI JSON contract, quit while busy and failure diagnosis. |
+| AUTOMATED ONLY | Finding a phone in host mode on the network, and **Connect** beside a phone that was found. |
 | AUTOMATED ONLY | Linux package build and packaged smoke test (start, page, quit, CLI) on a CI Ubuntu runner. |
 | UNTESTED | macOS source and package; Linux with a real phone. |
 | UNTESTED | Qwen Image 2.1, SDXL, Anima, USB with Wi-Fi off on real hardware, and app versions other than 3.0.0-alpha.5. |

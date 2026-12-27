@@ -21,12 +21,13 @@ Unofficial companion, not affiliated with [Local Dream](https://github.com/xoror
 
 ## Status
 
-Version 0.2.0 adds Cancel, settings that survive a reload and large photos (see the
-[changelog](CHANGELOG.md)).
+Version 0.3.0 finds the phone by itself, opens in its own window on Windows and stops when
+that window is closed (see the [changelog](CHANGELOG.md)).
 
 - Tested in 0.1.0: official app **3.0.0-alpha.5**, Wi-Fi, text-to-image and SD1.5 NPU
   inpainting with the packaged Windows build.
-- The changes in 0.2.0 were tested with a simulated phone only.
+- The changes in 0.2.0 and 0.3.0 were tested with a simulated phone. On a real phone, only
+  finding it through wireless debugging was checked; connecting it with the new button was not.
 - Reference editing and DiT masks remain untested with the official app.
 - USB, macOS and Linux with a real phone are untested.
 - A Linux portable build has automated CI checks only.

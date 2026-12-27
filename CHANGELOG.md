@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — December 2026
 
 - The page finds the phone by itself, on the same Wi-Fi or on the cable, and connects it
   with one click. Typing the IP address is only needed on networks that block the search.
